@@ -2,14 +2,14 @@
 
 import * as React from 'react'
 import { DashboardShell } from '@/components/dashboard-shell'
+import { RoleGuard } from '@/components/role-guard'
+import { useSession } from '@/lib/auth-client'
 import { fetchApi } from '@/lib/api'
 import {
-  Calendar,
   CheckCircle2,
   Clock,
   Save,
   Plus,
-  ArrowLeft,
   CalendarDays,
   ShieldAlert,
   Edit2,
@@ -65,6 +65,11 @@ export default function AcademicTermsPage() {
   const [newMilestoneTeacherDeadline, setNewMilestoneTeacherDeadline] = React.useState('')
   const [newMilestoneAcademicDeadline, setNewMilestoneAcademicDeadline] = React.useState('')
 
+  const { data: session, isPending: isSessionPending } = useSession()
+  const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
+  const canAccessTerms = ['SUPER_ADMIN', 'ADMIN', 'ACADEMIC'].includes(userRole)
+  const isSuperAdmin = userRole === 'SUPER_ADMIN'
+
   // Load Terms
   const loadTerms = React.useCallback(async () => {
     setIsLoading(true)
@@ -84,8 +89,15 @@ export default function AcademicTermsPage() {
   }, [])
 
   React.useEffect(() => {
-    loadTerms()
-  }, [loadTerms])
+    if (isSessionPending || !canAccessTerms) return
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadTerms()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [isSessionPending, canAccessTerms, loadTerms])
 
   // Load Milestones when term changes
   const loadMilestones = React.useCallback(async (termId: string) => {
@@ -99,10 +111,17 @@ export default function AcademicTermsPage() {
   }, [])
 
   React.useEffect(() => {
+    if (isSessionPending || !canAccessTerms) return
     if (selectedTermId) {
-      loadMilestones(selectedTermId)
+      let cancelled = false
+      Promise.resolve().then(() => {
+        if (!cancelled) void loadMilestones(selectedTermId)
+      })
+      return () => {
+        cancelled = true
+      }
     }
-  }, [selectedTermId, loadMilestones])
+  }, [isSessionPending, canAccessTerms, selectedTermId, loadMilestones])
 
   // Handle Term Activation
   const handleActivateTerm = async (id: string) => {
@@ -279,7 +298,8 @@ export default function AcademicTermsPage() {
   const selectedTerm = terms.find((t) => t.id === selectedTermId)
 
   return (
-    <DashboardShell
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC']}>
+      <DashboardShell
       title="ปีการศึกษาและกำหนดการตรวจ 3 ระยะ"
       description="กำหนดเดดไลน์การส่งและตรวจสอบคะแนน (TEA68 Milestone)"
       badge={`${terms.length} ภาคเรียน`}
@@ -369,18 +389,20 @@ export default function AcademicTermsPage() {
                       >
                         <Edit2 className="w-3.5 h-3.5 shrink-0" />
                       </button>
-                      <button
-                        type="button"
-                        onClick={(e) => {
-                          e.stopPropagation()
-                          setDeletingTerm(t)
-                          setIsDeleteTermModalOpen(true)
-                        }}
-                        className="p-1.5 rounded-lg hover:bg-red-500/10 text-muted-foreground hover:text-red-600 transition-all cursor-pointer"
-                        title="ลบภาคเรียน"
-                      >
-                        <Trash2 className="w-3.5 h-3.5 shrink-0" />
-                      </button>
+                      {isSuperAdmin && (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation()
+                            setDeletingTerm(t)
+                            setIsDeleteTermModalOpen(true)
+                          }}
+                          className="p-1.5 rounded-lg hover:bg-red-500/10 text-muted-foreground hover:text-red-600 transition-all cursor-pointer"
+                          title="ลบภาคเรียน"
+                        >
+                          <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))}
@@ -815,6 +837,7 @@ export default function AcademicTermsPage() {
           </div>
         </div>
       )}
-    </DashboardShell>
+      </DashboardShell>
+    </RoleGuard>
   )
 }

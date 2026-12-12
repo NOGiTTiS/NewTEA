@@ -4,6 +4,8 @@ import * as React from 'react'
 import Link from 'next/link'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { useSession } from '@/lib/auth-client'
+import { useBrandingStore } from '@/lib/branding-store'
+import { AUTOSGS_WEB_URL } from '@/lib/constants'
 import {
   GraduationCap,
   Layers,
@@ -19,18 +21,23 @@ import {
   ClipboardCopy,
   FileText,
   Sparkles,
-  CheckCircle2
+  CheckCircle2,
+  ExternalLink
 } from 'lucide-react'
 
 export default function Home() {
   const { data: session } = useSession()
+  const { systemName, shortSystemName } = useBrandingStore()
   const user = session?.user as { role?: string; name?: string; email?: string } | undefined
-  const userRole = (user?.role || 'TEACHER').toUpperCase()
+  const userRole = (user?.role || '').toUpperCase()
+  const isSuperAdmin = userRole === 'SUPER_ADMIN'
+  const isAdminOrAbove = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
+  const isAcademic = userRole === 'ACADEMIC'
 
   return (
     <DashboardShell
       title="หน้าหลัก"
-      description="Triam Evaluation and Assessment System (NewTEA)"
+      description={systemName ? `ระบบวัดและประเมินผล (${systemName})` : 'ระบบบันทึกผลการเรียนและวัดประเมินผล'}
       badge="TUNorth"
       actions={
         <Link
@@ -60,11 +67,11 @@ export default function Home() {
               )}
             </div>
             <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-              ระบบบันทึกผลการเรียนประจำรายวิชา NewTEA
+              ระบบบันทึกผลการเรียนประจำรายวิชา {shortSystemName}
             </h1>
             <p className="text-sm sm:text-base text-brand-100 leading-relaxed max-w-2xl">
               ศูนย์กลางบันทึกคะแนน ตัดเกรดอัตโนมัติ และประเมินผลการเรียนรู้แบบรวมศูนย์
-              รองรับ 45 ห้องเรียน (ม.4 - ม.6), กลุ่มภาษาที่ 3, วิชาเลือก, ตรวจสอบ 3 ระยะ และเชื่อมต่อ AutoSGS
+              รองรับ 48 ห้องเรียน (ม.4 - ม.6), กลุ่มภาษาที่ 3, วิชาเลือก, ตรวจสอบ 3 ระยะ และเชื่อมต่อ AutoSGS
             </p>
           </div>
           <div className="absolute -right-12 -bottom-12 w-64 h-64 bg-white/5 rounded-full blur-3xl pointer-events-none" />
@@ -182,7 +189,7 @@ export default function Home() {
                   แดชบอร์ดครูที่ปรึกษา
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  เลือกดูห้องเรียน 45 ห้อง (ม.4-ม.6) ตรวจสอบสถิตินักเรียนในความดูแล ภาษาที่ 3 และวิชาเลือกรายบุคคล
+                  เลือกดูห้องเรียน 48 ห้อง (ม.4-ม.6) ตรวจสอบสถิตินักเรียนในความดูแล ภาษาที่ 3 และวิชาเลือกรายบุคคล
                 </p>
               </div>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-brand-600 dark:text-brand-400 pt-2 border-t border-border">
@@ -193,111 +200,119 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Administration Section */}
-        <div className="space-y-4">
-          <div className="flex items-center justify-between">
-            <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2">
-              <Settings className="w-5 h-5 text-brand-500" />
-              ศูนย์ควบคุมการจัดการระบบ (Administration Center)
-            </h2>
-            <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
-              <CheckCircle2 className="w-4 h-4" />
-              ระบบฐานข้อมูลพร้อมใช้งาน
-            </span>
+        {/* Administration Section (Visible only to SUPER_ADMIN, ADMIN, or ACADEMIC) */}
+        {(isAdminOrAbove || isAcademic) && (
+          <div className="space-y-4">
+            <div className="flex items-center justify-between">
+              <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2">
+                <Settings className="w-5 h-5 text-brand-500" />
+                ศูนย์ควบคุมการจัดการระบบ (Administration Center)
+              </h2>
+              <span className="text-xs font-medium text-emerald-600 dark:text-emerald-400 flex items-center gap-1">
+                <CheckCircle2 className="w-4 h-4" />
+                ระบบฐานข้อมูลพร้อมใช้งาน
+              </span>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
+              {isSuperAdmin && (
+                <Link
+                  href="/admin/users"
+                  className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
+                >
+                  <div className="space-y-1.5">
+                    <div className="w-9 h-9 rounded-xl bg-brand-50 dark:bg-brand-950 text-brand-600 dark:text-brand-400 flex items-center justify-center font-bold">
+                      <Users className="w-4 h-4" />
+                    </div>
+                    <h4 className="font-bold text-xs text-foreground">จัดการบัญชีผู้ใช้</h4>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      เพิ่ม/แก้ไข/ลบ กำหนดบทบาท RBAC รีเซ็ตรหัสผ่าน และนำเข้าไฟล์ Excel/CSV
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
+                    เปิดระบบ <ArrowRight className="w-3 h-3" />
+                  </span>
+                </Link>
+              )}
+
+              <Link
+                href="/admin/students"
+                className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
+              >
+                <div className="space-y-1.5">
+                  <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
+                    <FileSpreadsheet className="w-4 h-4" />
+                  </div>
+                  <h4 className="font-bold text-xs text-foreground">จัดการข้อมูลนักเรียน</h4>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    บัญชีนักเรียน 48 ห้อง ค้นหา กรองสถานะ ย้ายห้อง ลาออก และ Audit Trail
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
+                  เปิดระบบ <ArrowRight className="w-3 h-3" />
+                </span>
+              </Link>
+
+              {isAdminOrAbove && (
+                <Link
+                  href="/admin/advisors"
+                  className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
+                >
+                  <div className="space-y-1.5">
+                    <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
+                      <UserCheck className="w-4 h-4" />
+                    </div>
+                    <h4 className="font-bold text-xs text-foreground">ครูที่ปรึกษาประจำห้อง</h4>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      กำหนดครูที่ปรึกษา 48 ห้อง (1-3 ท่าน/ห้อง) และนำเข้าข้อมูลจาก Google Sheets
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
+                    เปิดระบบ <ArrowRight className="w-3 h-3" />
+                  </span>
+                </Link>
+              )}
+
+              <Link
+                href="/admin/terms"
+                className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
+              >
+                <div className="space-y-1.5">
+                  <div className="w-9 h-9 rounded-xl bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 flex items-center justify-center font-bold">
+                    <Calendar className="w-4 h-4" />
+                  </div>
+                  <h4 className="font-bold text-xs text-foreground">ปีการศึกษา & เดดไลน์</h4>
+                  <p className="text-[11px] text-muted-foreground leading-relaxed">
+                    จัดการภาคเรียน สลับสถานะ Active และกำหนดเดดไลน์ส่งตรวจ 3 ระยะ
+                  </p>
+                </div>
+                <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
+                  เปิดระบบ <ArrowRight className="w-3 h-3" />
+                </span>
+              </Link>
+
+              {isAdminOrAbove && (
+                <Link
+                  href="/admin/settings"
+                  className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
+                >
+                  <div className="space-y-1.5">
+                    <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
+                      <Sparkles className="w-4 h-4" />
+                    </div>
+                    <h4 className="font-bold text-xs text-foreground">เกณฑ์ประเมิน 3 ด้าน</h4>
+                    <p className="text-[11px] text-muted-foreground leading-relaxed">
+                      กำหนดเกณฑ์และช่วงคะแนนตัดเกรด Auto-map คุณลักษณะ การอ่านฯ และสมรรถนะ
+                    </p>
+                  </div>
+                  <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
+                    เปิดระบบ <ArrowRight className="w-3 h-3" />
+                  </span>
+                </Link>
+              )}
+            </div>
           </div>
-
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-            <Link
-              href="/admin/users"
-              className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
-            >
-              <div className="space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-brand-50 dark:bg-brand-950 text-brand-600 dark:text-brand-400 flex items-center justify-center font-bold">
-                  <Users className="w-4 h-4" />
-                </div>
-                <h4 className="font-bold text-xs text-foreground">จัดการบัญชีผู้ใช้</h4>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  เพิ่ม/แก้ไข/ลบ กำหนดบทบาท RBAC รีเซ็ตรหัสผ่าน และนำเข้าไฟล์ Excel/CSV
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
-                เปิดระบบ <ArrowRight className="w-3 h-3" />
-              </span>
-            </Link>
-
-            <Link
-              href="/admin/students"
-              className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
-            >
-              <div className="space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-blue-50 dark:bg-blue-950 text-blue-600 dark:text-blue-400 flex items-center justify-center font-bold">
-                  <FileSpreadsheet className="w-4 h-4" />
-                </div>
-                <h4 className="font-bold text-xs text-foreground">จัดการข้อมูลนักเรียน</h4>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  บัญชีนักเรียน 45 ห้อง ค้นหา กรองสถานะ ย้ายห้อง ลาออก และ Audit Trail
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
-                เปิดระบบ <ArrowRight className="w-3 h-3" />
-              </span>
-            </Link>
-
-            <Link
-              href="/admin/advisors"
-              className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
-            >
-              <div className="space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 flex items-center justify-center font-bold">
-                  <UserCheck className="w-4 h-4" />
-                </div>
-                <h4 className="font-bold text-xs text-foreground">ครูที่ปรึกษาประจำห้อง</h4>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  กำหนดครูที่ปรึกษา 45 ห้อง (1-3 ท่าน/ห้อง) และนำเข้าข้อมูลจาก Google Sheets
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
-                เปิดระบบ <ArrowRight className="w-3 h-3" />
-              </span>
-            </Link>
-
-            <Link
-              href="/admin/terms"
-              className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
-            >
-              <div className="space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-purple-50 dark:bg-purple-950 text-purple-600 dark:text-purple-400 flex items-center justify-center font-bold">
-                  <Calendar className="w-4 h-4" />
-                </div>
-                <h4 className="font-bold text-xs text-foreground">ปีการศึกษา & เดดไลน์</h4>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  จัดการภาคเรียน สลับสถานะ Active และกำหนดเดดไลน์ส่งตรวจ 3 ระยะ
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
-                เปิดระบบ <ArrowRight className="w-3 h-3" />
-              </span>
-            </Link>
-
-            <Link
-              href="/admin/settings"
-              className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"
-            >
-              <div className="space-y-1.5">
-                <div className="w-9 h-9 rounded-xl bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 flex items-center justify-center font-bold">
-                  <Sparkles className="w-4 h-4" />
-                </div>
-                <h4 className="font-bold text-xs text-foreground">เกณฑ์ประเมิน 3 ด้าน</h4>
-                <p className="text-[11px] text-muted-foreground leading-relaxed">
-                  กำหนดเกณฑ์และช่วงคะแนนตัดเกรด Auto-map คุณลักษณะ การอ่านฯ และสมรรถนะ
-                </p>
-              </div>
-              <span className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 flex items-center gap-1 pt-1.5 border-t border-border">
-                เปิดระบบ <ArrowRight className="w-3 h-3" />
-              </span>
-            </Link>
-          </div>
-        </div>
+        )}
 
         {/* Integration Tools & Resources Banner */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -310,22 +325,36 @@ export default function Home() {
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-foreground">
-                    เครื่องมือ AutoSGS (1-Click Clipboard F2)
+                    เครื่องมือ AutoSGS (Web Bookmarklet &amp; .exe)
                   </h3>
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                    พร้อมใช้งาน v1.1.3+
+                    ไม่ต้องโหลด .exe · รองรับ Smart Handoff
                   </span>
                 </div>
               </div>
+              <a
+                href={AUTOSGS_WEB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300 hover:bg-brand-100 text-[11px] font-semibold transition-all shrink-0"
+              >
+                <span>เปิด AutoSGS Web</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              ในหน้าสมุดบันทึกคะแนน สามารถกดปุ่ม &quot;คัดลอกสำหรับ AutoSGS&quot; แล้วสลับไปที่หน้าเว็บ SGS ของ สพฐ. จากนั้นกดปุ่ม <kbd className="font-mono px-1.5 py-0.5 rounded bg-muted border border-border text-foreground font-bold">F2</kbd> โปรแกรมจะพิมพ์คะแนนให้อัตโนมัติในเสี้ยววินาที
+              ในหน้าสมุดบันทึกคะแนน กดปุ่ม &quot;คัดลอกสำหรับ AutoSGS&quot; แล้วเปิดหน้าเว็บ SGS ใช้ <b>AutoSGS Web (Bookmarklet / Extension)</b> หรือกด <kbd className="font-mono px-1.5 py-0.5 rounded bg-muted border border-border text-foreground font-bold">F2</kbd> เพื่อกรอกคะแนนอัตโนมัติ
             </p>
             <div className="pt-2 border-t border-border text-[11px] text-muted-foreground flex items-center justify-between">
-              <span>ตำแหน่งโปรแกรมบนเครื่อง:</span>
-              <code className="font-mono text-[10px] bg-muted px-2 py-0.5 rounded border border-border">
-                D:\TUNorth\apps\sgs\dist\AutoSGS.exe
-              </code>
+              <span>ใช้งานบนเว็บ (ไม่ต้องติดตั้ง):</span>
+              <a
+                href={AUTOSGS_WEB_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="font-semibold text-brand-600 dark:text-brand-400 hover:underline"
+              >
+                autosgs.tn.ac.th
+              </a>
             </div>
           </div>
 
@@ -356,11 +385,6 @@ export default function Home() {
           </div>
         </div>
 
-        {/* Footer */}
-        <footer className="border-t border-border pt-6 pb-2 text-xs text-muted-foreground flex flex-col sm:flex-row items-center justify-between gap-3">
-          <p>© 2026 โรงเรียนเตรียมอุดมศึกษาภาคเหนือ (TUNorth) · ระบบ NewTEA</p>
-          <p>Design Token: @design · Tailwind CSS v4 · ฟอนต์ Prompt</p>
-        </footer>
       </div>
     </DashboardShell>
   )

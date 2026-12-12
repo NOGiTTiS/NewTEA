@@ -6,9 +6,6 @@ import {
   calculateAuto3DAssessment,
   calculateWeightedTotalScore,
   evaluateStudent,
-  mapGradeToAspectLevel,
-  generateSubscores,
-  generateDesirableSubscores,
   calculateSummaryGradeFromSubscores,
   isScoreBelowThreshold,
   getDesirableLabel,
@@ -327,9 +324,9 @@ describe('Calculation Engine - 3D Subscores and Admin Criteria', () => {
     expect(res.competencyGrade).toBe(3)
   })
 
-  it('keeps desirable items 1, 2, 8 at level 3 (ดีเยี่ยม) across all academic grades', () => {
-    const grades = ['4', '3.5', '3', '2.5', '2', '1.5', '1', '0']
-    for (const g of grades) {
+  it('keeps desirable items 1, 2, 8 at level 3 (ดีเยี่ยม) for passing grades (level >= 2) and consistent subscores for level <= 1', () => {
+    const passingGrades = ['4', '3.5', '3', '2.5', '2', '1.5', '1']
+    for (const g of passingGrades) {
       const res = calculateAuto3DAssessment(g)
       expect(res.desirableSubscores[0]).toBe(3) // ข้อ 1: รักชาติ ศาสน์ กษัตริย์
       expect(res.desirableSubscores[1]).toBe(3) // ข้อ 2: ซื่อสัตย์สุจริต
@@ -342,15 +339,15 @@ describe('Calculation Engine - 3D Subscores and Admin Criteria', () => {
 
     // Grade 0 -> dLevel 1
     const res0 = calculateAuto3DAssessment('0')
-    expect(res0.desirableSubscores).toEqual([3, 3, 1, 1, 1, 1, 1, 3])
+    expect(res0.desirableSubscores).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
 
     // Special grade มส
     const resMs = calculateAuto3DAssessment('0', 'มส')
-    expect(resMs.desirableSubscores).toEqual([3, 3, 1, 1, 1, 1, 1, 3])
+    expect(resMs.desirableSubscores).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
 
     // Special grade ร
     const resR = calculateAuto3DAssessment('0', 'ร')
-    expect(resR.desirableSubscores).toEqual([3, 3, 1, 1, 1, 1, 1, 3])
+    expect(resR.desirableSubscores).toEqual([1, 1, 1, 1, 1, 1, 1, 1])
   })
 
   it('calculates summary grade from subscores', () => {
@@ -512,6 +509,41 @@ describe('Calculation Engine - AutoSGS Clipboard Export Formatting', () => {
 
   it('handles empty students array gracefully', () => {
     expect(formatAutoSGSText('SCORES_MIDTERM', [], sampleCols)).toBe('')
+  })
+
+  it('sorts scoreColumns by sequence and pads short desirable/reading arrays', () => {
+    const unsortedCols = [
+      { id: 'c2', name: 'กลางภาค', maxScore: 20, weight: 20, periodType: 2, sequence: 2 },
+      { id: 'c1', name: 'งาน 1', maxScore: 10, weight: 10, periodType: 1, sequence: 1 }
+    ]
+    const shortStudents = [
+      {
+        scores: { c1: 9, c2: 18 },
+        absentMap: {},
+        parsedDesirableSubscores: [2, 2],
+        parsedReadingSubscores: [2, 1]
+      }
+    ]
+    const midterm = formatAutoSGSText('SCORES_MIDTERM', shortStudents, unsortedCols).split('\n')
+    expect(midterm[1]).toBe('9\t18')
+
+    const desirable = formatAutoSGSText('DESIRABLE', shortStudents, unsortedCols).split('\n')
+    expect(desirable[1]).toBe('2\t2\t3\t3\t3\t3\t3\t3\t\t\t\t')
+
+    const reading = formatAutoSGSText('READING', shortStudents, unsortedCols).split('\n')
+    expect(reading[1]).toBe('2\t1\t3\t3\t3\t\t\t')
+  })
+
+  it('maps special grades ผ and มผ appropriately', () => {
+    const phRes = calculateAuto3DAssessment('0', 'ผ')
+    expect(phRes.desirableGrade).toBe(3)
+    expect(phRes.readingGrade).toBe(3)
+    expect(phRes.competencyGrade).toBe(3)
+
+    const mphRes = calculateAuto3DAssessment('0', 'มผ')
+    expect(mphRes.desirableGrade).toBe(0)
+    expect(mphRes.readingGrade).toBe(0)
+    expect(mphRes.competencyGrade).toBe(0)
   })
 })
 

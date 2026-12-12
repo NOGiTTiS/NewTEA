@@ -10,11 +10,20 @@ import (
 
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
+	"gorm.io/gorm"
 )
+
+func parseBangkokDate(dateStr string) (time.Time, error) {
+	loc, err := time.LoadLocation("Asia/Bangkok")
+	if err != nil {
+		loc = time.FixedZone("ICT", 7*60*60)
+	}
+	return time.ParseInLocation("2006-01-02", dateStr, loc)
+}
 
 // GetAcademicTerms returns all terms and the currently active one
 func GetAcademicTerms(c *fiber.Ctx) error {
-	var terms []models.AcademicTerm
+	terms := make([]models.AcademicTerm, 0)
 	if err := database.DB.Order("year desc, semester desc").Find(&terms).Error; err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch terms"})
 	}
@@ -39,8 +48,8 @@ func CreateAcademicTerm(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
-	start, _ := time.Parse("2006-01-02", input.StartDate)
-	end, _ := time.Parse("2006-01-02", input.EndDate)
+	start, _ := parseBangkokDate(input.StartDate)
+	end, _ := parseBangkokDate(input.EndDate)
 	if start.IsZero() {
 		start = time.Now()
 	}
@@ -57,42 +66,45 @@ func CreateAcademicTerm(c *fiber.Ctx) error {
 		EndDate:   end,
 	}
 
-	if input.IsActive {
-		database.DB.Model(&models.AcademicTerm{}).Where("is_active = ?", true).Update("is_active", false)
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if input.IsActive {
+			if err := tx.Model(&models.AcademicTerm{}).Where("is_active = ?", true).Update("is_active", false).Error; err != nil {
+				return err
+			}
+		}
+		if err := tx.Create(&term).Error; err != nil {
+			return err
+		}
+		milestones := []models.VerificationMilestone{
+			{
+				ID:               uuid.New(),
+				TermID:           term.ID,
+				Round:            1,
+				Title:            "ตรวจครั้งที่ 1 (ก่อนกลางภาค)",
+				TeacherDeadline:  start.AddDate(0, 1, 15),
+				AcademicDeadline: start.AddDate(0, 1, 22),
+			},
+			{
+				ID:               uuid.New(),
+				TermID:           term.ID,
+				Round:            2,
+				Title:            "ตรวจครั้งที่ 2 (กลางภาค)",
+				TeacherDeadline:  start.AddDate(0, 2, 20),
+				AcademicDeadline: start.AddDate(0, 2, 27),
+			},
+			{
+				ID:               uuid.New(),
+				TermID:           term.ID,
+				Round:            3,
+				Title:            "ตรวจครั้งที่ 3 (หลังกลางภาค/ปลายภาค) + ส่ง SGS",
+				TeacherDeadline:  end.AddDate(0, 0, -10),
+				AcademicDeadline: end,
+			},
+		}
+		return tx.Create(&milestones).Error
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถสร้างปีการศึกษาได้", err)
 	}
-
-	if err := database.DB.Create(&term).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to create academic term: " + err.Error()})
-	}
-
-	// Seed 3 standard verification rounds for this term
-	milestones := []models.VerificationMilestone{
-		{
-			ID:               uuid.New(),
-			TermID:           term.ID,
-			Round:            1,
-			Title:            "ตรวจครั้งที่ 1 (ก่อนกลางภาค)",
-			TeacherDeadline:  start.AddDate(0, 1, 15),
-			AcademicDeadline: start.AddDate(0, 1, 22),
-		},
-		{
-			ID:               uuid.New(),
-			TermID:           term.ID,
-			Round:            2,
-			Title:            "ตรวจครั้งที่ 2 (กลางภาค)",
-			TeacherDeadline:  start.AddDate(0, 2, 20),
-			AcademicDeadline: start.AddDate(0, 2, 27),
-		},
-		{
-			ID:               uuid.New(),
-			TermID:           term.ID,
-			Round:            3,
-			Title:            "ตรวจครั้งที่ 3 (หลังกลางภาค/ปลายภาค) + ส่ง SGS",
-			TeacherDeadline:  end.AddDate(0, 0, -10),
-			AcademicDeadline: end,
-		},
-	}
-	database.DB.Create(&milestones)
 
 	return c.JSON(fiber.Map{
 		"message": "Academic term created successfully",
@@ -108,9 +120,21 @@ func ActivateAcademicTerm(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid term id"})
 	}
 
-	database.DB.Model(&models.AcademicTerm{}).Where("is_active = ?", true).Update("is_active", false)
-	if err := database.DB.Model(&models.AcademicTerm{}).Where("id = ?", termID).Update("is_active", true).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to activate term"})
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		var term models.AcademicTerm
+		if err := tx.Where("id = ?", termID).First(&term).Error; err != nil {
+			return fiber.NewError(404, "ไม่พบภาคเรียนที่ระบุ")
+		}
+		if err := tx.Model(&models.AcademicTerm{}).Where("is_active = ?", true).Update("is_active", false).Error; err != nil {
+			return err
+		}
+		return tx.Model(&models.AcademicTerm{}).Where("id = ?", termID).Update("is_active", true).Error
+	})
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถเปิดใช้งานภาคเรียนได้", err)
 	}
 
 	return c.JSON(fiber.Map{"message": "Academic term activated successfully"})
@@ -142,25 +166,28 @@ func UpdateAcademicTerm(c *fiber.Ctx) error {
 	}
 
 	if input.StartDate != "" {
-		if start, err := time.Parse("2006-01-02", input.StartDate); err == nil {
+		if start, err := parseBangkokDate(input.StartDate); err == nil {
 			term.StartDate = start
 		}
 	}
 	if input.EndDate != "" {
-		if end, err := time.Parse("2006-01-02", input.EndDate); err == nil {
+		if end, err := parseBangkokDate(input.EndDate); err == nil {
 			term.EndDate = end
 		}
 	}
 
-	if input.IsActive && !term.IsActive {
-		database.DB.Model(&models.AcademicTerm{}).Where("is_active = ?", true).Update("is_active", false)
-		term.IsActive = true
-	} else if !input.IsActive && term.IsActive {
-		term.IsActive = false
-	}
-
-	if err := database.DB.Save(&term).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to update academic term: " + err.Error()})
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if input.IsActive && !term.IsActive {
+			if err := tx.Model(&models.AcademicTerm{}).Where("is_active = ?", true).Update("is_active", false).Error; err != nil {
+				return err
+			}
+			term.IsActive = true
+		} else if !input.IsActive && term.IsActive {
+			term.IsActive = false
+		}
+		return tx.Save(&term).Error
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถอัปเดตปีการศึกษาได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -191,11 +218,13 @@ func DeleteAcademicTerm(c *fiber.Ctx) error {
 		})
 	}
 
-	// Cascade delete milestones
-	database.DB.Where("term_id = ?", termID).Delete(&models.VerificationMilestone{})
-
-	if err := database.DB.Delete(&term).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete term: " + err.Error()})
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("term_id = ?", termID).Delete(&models.VerificationMilestone{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&term).Error
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถลบปีการศึกษาได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -242,28 +271,35 @@ func UpdateMilestones(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
-	for _, item := range input.Milestones {
-		tDeadline, _ := time.Parse("2006-01-02", item.TeacherDeadline)
-		aDeadline, _ := time.Parse("2006-01-02", item.AcademicDeadline)
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		for _, item := range input.Milestones {
+			tDeadline, _ := parseBangkokDate(item.TeacherDeadline)
+			aDeadline, _ := parseBangkokDate(item.AcademicDeadline)
 
-		var ms models.VerificationMilestone
-		if item.ID != "" {
-			mid, _ := uuid.Parse(item.ID)
-			database.DB.Where("id = ?", mid).First(&ms)
-		} else {
-			database.DB.Where("term_id = ? AND round = ?", termID, item.Round).First(&ms)
-		}
+			var ms models.VerificationMilestone
+			if item.ID != "" {
+				mid, _ := uuid.Parse(item.ID)
+				tx.Where("id = ? AND term_id = ?", mid, termID).First(&ms)
+			} else {
+				tx.Where("term_id = ? AND round = ?", termID, item.Round).First(&ms)
+			}
 
-		if ms.ID != uuid.Nil {
-			ms.Title = item.Title
-			if !tDeadline.IsZero() {
-				ms.TeacherDeadline = tDeadline
+			if ms.ID != uuid.Nil {
+				ms.Title = item.Title
+				if !tDeadline.IsZero() {
+					ms.TeacherDeadline = tDeadline
+				}
+				if !aDeadline.IsZero() {
+					ms.AcademicDeadline = aDeadline
+				}
+				if err := tx.Save(&ms).Error; err != nil {
+					return err
+				}
 			}
-			if !aDeadline.IsZero() {
-				ms.AcademicDeadline = aDeadline
-			}
-			database.DB.Save(&ms)
 		}
+		return nil
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถบันทึกกำหนดการตรวจได้", err)
 	}
 
 	var updated []models.VerificationMilestone
@@ -295,8 +331,8 @@ func CreateMilestone(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
-	tDeadline, _ := time.Parse("2006-01-02", input.TeacherDeadline)
-	aDeadline, _ := time.Parse("2006-01-02", input.AcademicDeadline)
+	tDeadline, _ := parseBangkokDate(input.TeacherDeadline)
+	aDeadline, _ := parseBangkokDate(input.AcademicDeadline)
 	if tDeadline.IsZero() {
 		tDeadline = time.Now().AddDate(0, 1, 0)
 	}
@@ -320,7 +356,7 @@ func CreateMilestone(c *fiber.Ctx) error {
 	}
 
 	if err := database.DB.Create(&ms).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to create milestone: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถสร้างกำหนดการส่งตรวจได้", err)
 	}
 
 	return c.Status(201).JSON(fiber.Map{
@@ -329,16 +365,24 @@ func CreateMilestone(c *fiber.Ctx) error {
 	})
 }
 
-// DeleteMilestone deletes a single milestone
+// DeleteMilestone deletes a single milestone scoped by term_id
 func DeleteMilestone(c *fiber.Ctx) error {
+	termID, err := uuid.Parse(c.Params("id"))
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid term id"})
+	}
 	milestoneIDStr := c.Params("milestoneId")
 	milestoneID, err := uuid.Parse(milestoneIDStr)
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid milestone id"})
 	}
 
-	if err := database.DB.Where("id = ?", milestoneID).Delete(&models.VerificationMilestone{}).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete milestone"})
+	res := database.DB.Where("id = ? AND term_id = ?", milestoneID, termID).Delete(&models.VerificationMilestone{})
+	if res.Error != nil {
+		return internalError(c, 500, "ไม่สามารถลบกำหนดการตรวจได้", res.Error)
+	}
+	if res.RowsAffected == 0 {
+		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบกำหนดการตรวจในภาคเรียนนี้"})
 	}
 
 	return c.JSON(fiber.Map{"message": "ลบกำหนดการตรวจสำเร็จ"})
@@ -356,9 +400,6 @@ func ResetMilestones(c *fiber.Ctx) error {
 	if err := database.DB.Where("id = ?", termID).First(&term).Error; err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบข้อมูลปีการศึกษา"})
 	}
-
-	// Delete existing milestones
-	database.DB.Where("term_id = ?", termID).Delete(&models.VerificationMilestone{})
 
 	start := term.StartDate
 	end := term.EndDate
@@ -395,7 +436,15 @@ func ResetMilestones(c *fiber.Ctx) error {
 			AcademicDeadline: end,
 		},
 	}
-	database.DB.Create(&milestones)
+
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("term_id = ?", termID).Delete(&models.VerificationMilestone{}).Error; err != nil {
+			return err
+		}
+		return tx.Create(&milestones).Error
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถรีเซ็ตกำหนดการตรวจได้", err)
+	}
 
 	return c.JSON(fiber.Map{
 		"message":    "รีเซ็ตเป็น 3 ระยะมาตรฐานสำเร็จ",
@@ -416,7 +465,7 @@ func GetAdvisorRooms(c *fiber.Ctx) error {
 	}
 
 	var assignedRooms []string
-	if user != nil && (user.Role == "ADMIN" || user.Role == "ACADEMIC") {
+	if user != nil && middleware.IsAcademicOrAbove(user) {
 		// Admin/Academic can see all
 		assignedRooms = allRoomIDs
 	} else if user != nil {
@@ -424,14 +473,6 @@ func GetAdvisorRooms(c *fiber.Ctx) error {
 		database.DB.Where("user_id = ?", user.ID).Find(&advisors)
 		for _, a := range advisors {
 			assignedRooms = append(assignedRooms, a.RoomID)
-		}
-		if len(assignedRooms) == 0 {
-			var advByName []models.RoomAdvisor
-			database.DB.Joins("JOIN \"user\" ON \"user\".id = room_advisors.user_id").
-				Where("\"user\".name = ?", user.Name).Find(&advByName)
-			for _, a := range advByName {
-				assignedRooms = append(assignedRooms, a.RoomID)
-			}
 		}
 	}
 
@@ -445,6 +486,10 @@ func GetAdvisorRooms(c *fiber.Ctx) error {
 // GetAdvisorRoomDashboard returns roster, attendance overview, and grade statistics for a room
 func GetAdvisorRoomDashboard(c *fiber.Ctx) error {
 	roomID := c.Params("roomId")
+	user := middleware.GetCurrentUser(c)
+	if user == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
 
 	var room models.Room
 	if err := database.DB.Where("id = ?", roomID).First(&room).Error; err != nil {
@@ -454,8 +499,28 @@ func GetAdvisorRoomDashboard(c *fiber.Ctx) error {
 	var advisors []models.RoomAdvisor
 	database.DB.Preload("User").Where("room_id = ?", roomID).Order("advisor_order asc").Find(&advisors)
 
+	isAuthorized := middleware.IsAcademicOrAbove(user)
+	if !isAuthorized {
+		for _, a := range advisors {
+			if a.UserID == user.ID {
+				isAuthorized = true
+				break
+			}
+		}
+	}
+	if !isAuthorized {
+		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
+			"error": "Forbidden: ท่านไม่ได้รับมอบหมายให้เป็นครูที่ปรึกษาประจำห้องนี้",
+		})
+	}
+
 	var students []models.Student
 	database.DB.Where("room_id = ?", roomID).Order("seat_no asc").Find(&students)
+	if !middleware.IsAcademicOrAbove(user) {
+		for i := range students {
+			students[i].NationalID = ""
+		}
+	}
 
 	// Summary statistics
 	totalStudents := len(students)

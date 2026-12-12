@@ -4,13 +4,16 @@ import * as React from 'react'
 import Link from 'next/link'
 import { useParams } from 'next/navigation'
 import { DashboardShell } from '@/components/dashboard-shell'
+import { RoleGuard } from '@/components/role-guard'
 import { fetchApi } from '@/lib/api'
+import { copyTextToClipboard } from '@/lib/clipboard'
+import { AUTOSGS_NEWTEA_MESSAGE_TYPE, AUTOSGS_WEB_URL } from '@/lib/constants'
 import { sortRooms } from '@/lib/utils'
+import { isActiveEnrollmentForReport, getInactiveStatusLabel } from '@/lib/academic-utils'
 import {
   calculateAttendancePercentage,
   calculateStandardGrade,
   evaluateStudent,
-  calculateWeightedTotalScore,
   ScoreColumnDefinition,
   DESIRABLE_ITEMS,
   READING_ITEMS,
@@ -23,7 +26,6 @@ import {
   getReadingLabel,
   getCompetencyItemLabel,
   getCompetencySummaryLabel,
-  generateDesirableSubscores,
   formatAutoSGSText,
   AutoSGSExportMode
 } from '@/lib/calculation-engine'
@@ -40,7 +42,6 @@ import {
   Award,
   BookOpen,
   Compass,
-  Sliders,
   RotateCcw,
   Sparkles,
   ClipboardCopy,
@@ -50,184 +51,40 @@ import {
   ShieldCheck,
   Send,
   Lock,
-  Unlock,
   AlertTriangle,
   Calendar,
   Info,
-  FileCheck,
-  Eye,
   Printer,
-  Upload,
-  FileUp,
-  FileText,
+  RefreshCw,
   ExternalLink
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from '@/lib/auth-client'
+import {
+  detectHeaderRow,
+  isMultiCellGrid,
+  parseAttendanceCellInput,
+  parseClipboardGrid,
+  parseScoreCellInput,
+  parseSubscoreCellInput
+} from '@/lib/gradebook-paste'
+import { CourseAttachmentModal } from '@/components/course-attachment-modal'
+import {
+  ActiveViewMode,
+  CourseDetail,
+  CourseVerification,
+  GradebookStudent,
+  ScoreColumn,
+  StudentEvaluation,
+  VerificationMilestone
+} from './components/gradebook-types'
+import { AutoSgsRoomModal } from './components/gradebook-modals'
 import {
   useReactTable,
   getCoreRowModel,
   flexRender,
   ColumnDef
 } from '@tanstack/react-table'
-
-export interface VerificationMilestone {
-  id: string
-  termId: string
-  round: number
-  title: string
-  teacherDeadline: string
-  academicDeadline: string
-}
-
-interface ScoreColumn {
-  id: string
-  courseId: string
-  name: string
-  maxScore: number
-  weight: number
-  periodType: number // 1:ก่อนกลาง, 2:กลาง, 3:หลังกลาง, 4:ปลายภาค
-  sequence: number
-}
-
-interface StudentEvaluation {
-  id: string
-  enrollmentId: string
-  attendanceHoursPeriod1?: number
-  attendanceHoursPeriod2?: number
-  attendanceHours: number
-  attendancePercentage: number
-  totalScore: number
-  grade: string
-  specialGrade?: string
-  desirableSubscores?: string | number[]
-  desirableGrade: number
-  readingSubscores?: string | number[]
-  readingGrade: number
-  competencySubscores?: string | number[]
-  competencyGrade: number
-  isOverridden: boolean
-  overrideReason?: string
-}
-
-export interface CourseVerification {
-  id: string
-  courseId: string
-  round: number // 1, 2, 3
-  teacherSubmitted: boolean
-  teacherSubmittedAt?: string
-  sgsTransferred: boolean
-  deptHeadStatus: 'PENDING' | 'APPROVED' | 'REVISE'
-  deptHeadComment?: string
-  deptHeadReviewedAt?: string
-  academicStatus: 'PENDING' | 'APPROVED' | 'REVISE'
-  academicComment?: string
-  academicReviewedAt?: string
-  unlockRequested?: boolean
-  unlockReason?: string
-  unlockRequestedAt?: string
-  unlockApprovedBy?: string
-  unlockApprovedAt?: string
-  updatedAt?: string
-}
-
-interface GradebookStudent {
-  enrollmentId: string
-  studentId: string
-  studentCode: string
-  prefix: string
-  firstName: string
-  lastName: string
-  roomId: string
-  seatNo: number
-  languageGroup?: string
-  electiveGroup?: string
-  status: string
-  studentStatus?: string // 'ACTIVE' | 'TRANSFERRED' | 'RESIGNED' | 'SUSPENDED'
-  scores: Record<string, number>
-  absentMap: Record<string, boolean>
-  remarksMap: Record<string, string>
-  evaluation?: StudentEvaluation
-  parsedDesirableSubscores?: number[]
-  parsedReadingSubscores?: number[]
-  parsedCompetencySubscores?: number[]
-}
-
-export interface CourseTeacherAssignment {
-  id?: string
-  courseId?: string
-  userId: string
-  user?: {
-    id?: string
-    name?: string
-    email?: string
-  }
-  isPrimary?: boolean
-  assignedRooms?: string | string[]
-}
-
-interface CourseDetail {
-  id: string
-  courseCode: string
-  courseName: string
-  credits: number
-  totalHours: number
-  attendanceMaxPeriod1?: number
-  attendanceMaxPeriod2?: number
-  courseType: string
-  department: string
-  description?: string
-  descriptionFilePath?: string
-  descriptionFileType?: string
-  descriptionFiles?: CourseAttachmentItem[] | string
-  structureData?: string
-  structureFilePath?: string
-  structureFileType?: string
-  structureFiles?: CourseAttachmentItem[] | string
-  targetGroupType: string
-  targetRooms?: string
-  targetSubgroup?: string
-  verifications?: CourseVerification[]
-  teachers?: CourseTeacherAssignment[]
-}
-
-export interface CourseAttachmentItem {
-  url: string
-  type: 'pdf' | 'image'
-  name: string
-}
-
-function parseAttachmentFiles(
-  raw: unknown,
-  legacyPath?: string,
-  legacyType?: string
-): CourseAttachmentItem[] {
-  if (Array.isArray(raw)) {
-    return raw as CourseAttachmentItem[]
-  }
-  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
-    try {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as CourseAttachmentItem[]
-      }
-    } catch {
-      // fallback
-    }
-  }
-  if (legacyPath) {
-    return [
-      {
-        url: legacyPath,
-        type: (legacyType === 'pdf' ? 'pdf' : 'image') as 'pdf' | 'image',
-        name: legacyPath.split('/').pop() || 'ไฟล์แนบ'
-      }
-    ]
-  }
-  return []
-}
-
-type ActiveViewMode = 'ATTENDANCE' | 'SCORES' | 'DESIRABLE' | 'READING' | 'COMPETENCY'
 
 function parseAssignedRooms(raw?: unknown): string[] {
   if (!raw) return []
@@ -279,7 +136,13 @@ export default function CourseGradebookPage() {
   const [selectedRoomTab, setSelectedRoomTab] = React.useState<string>('ALL')
   const [scoreColumns, setScoreColumns] = React.useState<ScoreColumn[]>([])
   const [students, setStudents] = React.useState<GradebookStudent[]>([])
+  const studentsRef = React.useRef<GradebookStudent[]>([])
+  React.useEffect(() => {
+    studentsRef.current = students
+  }, [students])
+  const isMountedRef = React.useRef(true)
   const [isLoading, setIsLoading] = React.useState(true)
+  const [isSyncingStudents, setIsSyncingStudents] = React.useState(false)
   const [searchQuery, setSearchQuery] = React.useState('')
   const [activeMode, setActiveMode] = React.useState<ActiveViewMode>('ATTENDANCE')
   const [criteriaConfig, setCriteriaConfig] = React.useState<AssessmentCriteriaConfig>(DEFAULT_ASSESSMENT_CRITERIA)
@@ -288,10 +151,10 @@ export default function CourseGradebookPage() {
   const { data: session } = useSession()
   const currentUser = session?.user as { id?: string; role?: string; name?: string; email?: string } | undefined
   const userRole = (currentUser?.role || '').toUpperCase()
-  const isAdminOrAcademic = userRole === 'ADMIN' || userRole === 'ACADEMIC'
+  const isAdminOrAcademic = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN' || userRole === 'ACADEMIC'
 
   // Teacher co-teaching assignment resolution
-  const courseTeachers = course?.teachers || []
+  const courseTeachers = React.useMemo(() => course?.teachers || [], [course?.teachers])
   const hasMultipleTeachers = courseTeachers.length > 1
 
   const myTeacherAssignment = React.useMemo(() => {
@@ -405,18 +268,10 @@ export default function CourseGradebookPage() {
 
   // Course Info & Description Modal State (for ปพ.5)
   const [isCourseInfoModalOpen, setIsCourseInfoModalOpen] = React.useState(false)
-  const [infoCourseCode, setInfoCourseCode] = React.useState('')
-  const [infoCourseName, setInfoCourseName] = React.useState('')
-  const [infoCredits, setInfoCredits] = React.useState<number>(1.0)
-  const [infoTotalHours, setInfoTotalHours] = React.useState<number>(40)
-  const [infoCourseType, setInfoCourseType] = React.useState('BASIC')
-  const [infoDepartment, setInfoDepartment] = React.useState('')
-  const [infoDescription, setInfoDescription] = React.useState('')
-  const [infoStructureData, setInfoStructureData] = React.useState('')
-  const [isSavingCourseInfo, setIsSavingCourseInfo] = React.useState(false)
 
-  // Debounce Timer Ref for auto-save
-  const debounceTimerRef = React.useRef<NodeJS.Timeout | null>(null)
+  // Separate Debounce Timer Refs for scores vs evaluations so one never cancels the other
+  const scoreDebounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
+  const evalDebounceTimerRef = React.useRef<ReturnType<typeof setTimeout> | null>(null)
   const pendingScoresRef = React.useRef<
     Record<string, { enrollmentId: string; scoreColumnId: string; score: number; isAbsent: boolean }>
   >({})
@@ -478,8 +333,9 @@ export default function CourseGradebookPage() {
       setConfigMaxP2(maxP2)
 
       const preparedStudents = (gradebookRes.students || []).map((s) => {
-        const dSub = parseSubscores(s.evaluation?.desirableSubscores, 8, s.evaluation?.desirableGrade ?? 3)
-        if (!s.evaluation?.isOverridden && dSub.length === 8) {
+        const dGrade = s.evaluation?.desirableGrade ?? 3
+        const dSub = parseSubscores(s.evaluation?.desirableSubscores, 8, dGrade)
+        if (!s.evaluation?.isOverridden && dSub.length === 8 && dGrade >= 2) {
           dSub[0] = 3
           dSub[1] = 3
           dSub[7] = 3
@@ -559,6 +415,7 @@ export default function CourseGradebookPage() {
   const handleSubmitVerification = async (round: number) => {
     try {
       setIsSubmittingVerification(true)
+      await flushAllPending()
       const res = await fetchApi<{ message: string; verification: CourseVerification }>(
         `/api/courses/${courseId}/verifications/submit`,
         {
@@ -612,9 +469,30 @@ export default function CourseGradebookPage() {
     }
   }
 
-  // Filter students by selected tab & search
+  // Precompute active vs inactive students (inactive = TRANSFERRED / RESIGNED / SUSPENDED in active term)
+  const isActiveTerm = course?.term?.isActive ?? true
+  const [showInactiveDrawer, setShowInactiveDrawer] = React.useState(false)
+
+  const activeStudents = React.useMemo(() => {
+    return students.filter((s) => isActiveEnrollmentForReport(s, isActiveTerm))
+  }, [students, isActiveTerm])
+
+  const inactiveStudents = React.useMemo(() => {
+    return students.filter((s) => !isActiveEnrollmentForReport(s, isActiveTerm))
+  }, [students, isActiveTerm])
+
+  // Precompute student counts per room (active students only)
+  const roomCountsMap = React.useMemo(() => {
+    const counts = new Map<string, number>()
+    for (const s of activeStudents) {
+      counts.set(s.roomId, (counts.get(s.roomId) ?? 0) + 1)
+    }
+    return counts
+  }, [activeStudents])
+
+  // Filter active students by selected tab & search
   const filteredStudents = React.useMemo(() => {
-    return students.filter((s) => {
+    return activeStudents.filter((s) => {
       const matchRoom = selectedRoomTab === 'ALL' || s.roomId === selectedRoomTab
       const q = searchQuery.toLowerCase().trim()
       const matchSearch =
@@ -624,7 +502,20 @@ export default function CourseGradebookPage() {
         s.lastName.toLowerCase().includes(q)
       return matchRoom && matchSearch
     })
-  }, [students, selectedRoomTab, searchQuery])
+  }, [activeStudents, selectedRoomTab, searchQuery])
+
+  const filteredInactiveStudents = React.useMemo(() => {
+    return inactiveStudents.filter((s) => {
+      const matchRoom = selectedRoomTab === 'ALL' || s.roomId === selectedRoomTab
+      const q = searchQuery.toLowerCase().trim()
+      const matchSearch =
+        !q ||
+        s.studentCode.includes(q) ||
+        s.firstName.toLowerCase().includes(q) ||
+        s.lastName.toLowerCase().includes(q)
+      return matchRoom && matchSearch
+    })
+  }, [inactiveStudents, selectedRoomTab, searchQuery])
 
   // Map ScoreColumns to calculation engine definition
   const columnDefsForCalc: ScoreColumnDefinition[] = React.useMemo(() => {
@@ -638,43 +529,107 @@ export default function CourseGradebookPage() {
     }))
   }, [scoreColumns])
 
-  // Flush Pending Scores to Backend
+  // Flush Pending Scores to Backend (snapshot keys before await so concurrent keystrokes are never lost)
   const flushPendingScores = React.useCallback(async () => {
-    const items = Object.values(pendingScoresRef.current)
-    if (items.length === 0) return
+    const entries = Object.entries(pendingScoresRef.current)
+    if (entries.length === 0) return
 
-    setSaveStatus('saving')
+    const snapshot: Record<string, { enrollmentId: string; scoreColumnId: string; score: number; isAbsent: boolean }> = {}
+    for (const [k, v] of entries) {
+      snapshot[k] = v
+      delete pendingScoresRef.current[k]
+    }
+    const items = Object.values(snapshot)
+
+    if (isMountedRef.current) setSaveStatus('saving')
     try {
       await fetchApi(`/api/courses/${courseId}/scores`, {
         method: 'POST',
-        body: JSON.stringify(items)
+        body: JSON.stringify(items),
+        keepalive: true
       })
-      pendingScoresRef.current = {}
-      setSaveStatus('saved')
+      if (isMountedRef.current && Object.keys(pendingScoresRef.current).length === 0 && Object.keys(pendingEvaluationsRef.current).length === 0) {
+        setSaveStatus('saved')
+      }
     } catch {
-      setSaveStatus('error')
-      toast.error('บันทึกคะแนนไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่อ')
+      for (const [k, v] of Object.entries(snapshot)) {
+        if (!pendingScoresRef.current[k]) {
+          pendingScoresRef.current[k] = v
+        }
+      }
+      if (isMountedRef.current) {
+        setSaveStatus('error')
+        toast.error('บันทึกคะแนนไม่สำเร็จ โปรดตรวจสอบการเชื่อมต่อ')
+      }
     }
   }, [courseId])
 
-  // Flush Pending Evaluations to Backend
+  // Flush Pending Evaluations to Backend (snapshot keys before await)
   const flushPendingEvaluations = React.useCallback(async () => {
-    const items = Object.values(pendingEvaluationsRef.current)
-    if (items.length === 0) return
+    const entries = Object.entries(pendingEvaluationsRef.current)
+    if (entries.length === 0) return
 
-    setSaveStatus('saving')
+    const snapshot: Record<string, (typeof pendingEvaluationsRef.current)[string]> = {}
+    for (const [k, v] of entries) {
+      snapshot[k] = v
+      delete pendingEvaluationsRef.current[k]
+    }
+    const items = Object.values(snapshot)
+
+    if (isMountedRef.current) setSaveStatus('saving')
     try {
       await fetchApi(`/api/courses/${courseId}/evaluations/batch`, {
         method: 'POST',
-        body: JSON.stringify(items)
+        body: JSON.stringify(items),
+        keepalive: true
       })
-      pendingEvaluationsRef.current = {}
-      setSaveStatus('saved')
+      if (isMountedRef.current && Object.keys(pendingScoresRef.current).length === 0 && Object.keys(pendingEvaluationsRef.current).length === 0) {
+        setSaveStatus('saved')
+      }
     } catch {
-      setSaveStatus('error')
-      toast.error('บันทึกผลการประเมินไม่สำเร็จ โปรดลองอีกครั้ง')
+      for (const [k, v] of Object.entries(snapshot)) {
+        if (!pendingEvaluationsRef.current[k]) {
+          pendingEvaluationsRef.current[k] = v
+        }
+      }
+      if (isMountedRef.current) {
+        setSaveStatus('error')
+        toast.error('บันทึกผลการประเมินไม่สำเร็จ โปรดลองอีกครั้ง')
+      }
     }
   }, [courseId])
+
+  const flushAllPending = React.useCallback(async () => {
+    if (scoreDebounceTimerRef.current) {
+      clearTimeout(scoreDebounceTimerRef.current)
+      scoreDebounceTimerRef.current = null
+    }
+    if (evalDebounceTimerRef.current) {
+      clearTimeout(evalDebounceTimerRef.current)
+      evalDebounceTimerRef.current = null
+    }
+    await Promise.all([flushPendingScores(), flushPendingEvaluations()])
+  }, [flushPendingScores, flushPendingEvaluations])
+
+  // Warn before closing tab with unsaved changes and flush on unmount
+  React.useEffect(() => {
+    isMountedRef.current = true
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (Object.keys(pendingScoresRef.current).length > 0 || Object.keys(pendingEvaluationsRef.current).length > 0) {
+        e.preventDefault()
+        e.returnValue = ''
+      }
+    }
+    window.addEventListener('beforeunload', handleBeforeUnload)
+    return () => {
+      isMountedRef.current = false
+      window.removeEventListener('beforeunload', handleBeforeUnload)
+      if (scoreDebounceTimerRef.current) clearTimeout(scoreDebounceTimerRef.current)
+      if (evalDebounceTimerRef.current) clearTimeout(evalDebounceTimerRef.current)
+      void flushPendingScores()
+      void flushPendingEvaluations()
+    }
+  }, [flushPendingScores, flushPendingEvaluations])
 
   // Handle Score Input Change with Debounced Auto-save and 'ข' support
   const handleScoreChange = (
@@ -718,7 +673,12 @@ export default function CourseGradebookPage() {
       prev.map((student) => {
         if (student.enrollmentId !== enrollmentId) return student
 
-        const newScores = { ...student.scores, [scoreColumnId]: finalScore }
+        const newScores = { ...student.scores }
+        if (trimmed === '') {
+          delete newScores[scoreColumnId]
+        } else {
+          newScores[scoreColumnId] = finalScore
+        }
         const newAbsentMap = { ...student.absentMap, [scoreColumnId]: isAbsent }
 
         const evalResult = evaluateStudent({
@@ -772,10 +732,10 @@ export default function CourseGradebookPage() {
     }
 
     setSaveStatus('saving')
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current)
+    if (scoreDebounceTimerRef.current) {
+      clearTimeout(scoreDebounceTimerRef.current)
     }
-    debounceTimerRef.current = setTimeout(() => {
+    scoreDebounceTimerRef.current = setTimeout(() => {
       flushPendingScores()
     }, 1000)
   }
@@ -796,76 +756,95 @@ export default function CourseGradebookPage() {
     if (isNaN(level) || level < 0) level = 0
     if (level > 3) level = 3
 
-    setStudents((prev) =>
-      prev.map((student) => {
-        if (student.enrollmentId !== enrollmentId) return student
+    const target = studentsRef.current.find((s) => s.enrollmentId === enrollmentId)
+    if (!target) return
+    const pendingEntry = pendingEvaluationsRef.current[enrollmentId]
 
-        if (aspect === 'DESIRABLE') {
-          const currentArr = [...(student.parsedDesirableSubscores || [3, 3, 3, 3, 3, 3, 3, 3])]
-          currentArr[itemIndex] = level
-          const summary = calculateSummaryGradeFromSubscores(currentArr)
+    if (aspect === 'DESIRABLE') {
+      const baseArr = pendingEntry?.desirableSubscores || target.parsedDesirableSubscores || [3, 3, 3, 3, 3, 3, 3, 3]
+      const currentArr = [...baseArr]
+      currentArr[itemIndex] = level
+      const summary = calculateSummaryGradeFromSubscores(currentArr)
 
-          pendingEvaluationsRef.current[enrollmentId] = {
-            ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
-            desirableSubscores: currentArr,
-            desirableGrade: summary,
-            isOverridden: true
-          }
+      pendingEvaluationsRef.current[enrollmentId] = {
+        ...(pendingEntry || { enrollmentId }),
+        desirableSubscores: currentArr,
+        desirableGrade: summary,
+        isOverridden: true
+      }
 
-          return {
-            ...student,
-            parsedDesirableSubscores: currentArr,
-            evaluation: student.evaluation
-              ? { ...student.evaluation, desirableGrade: summary, isOverridden: true }
-              : undefined
-          }
-        } else if (aspect === 'READING') {
-          const currentArr = [...(student.parsedReadingSubscores || [3, 3, 3, 3, 3])]
-          currentArr[itemIndex] = level
-          const summary = calculateSummaryGradeFromSubscores(currentArr)
+      setStudents((prev) =>
+        prev.map((student) =>
+          student.enrollmentId !== enrollmentId
+            ? student
+            : {
+                ...student,
+                parsedDesirableSubscores: currentArr,
+                evaluation: student.evaluation
+                  ? { ...student.evaluation, desirableGrade: summary, isOverridden: true }
+                  : undefined
+              }
+        )
+      )
+    } else if (aspect === 'READING') {
+      const baseArr = pendingEntry?.readingSubscores || target.parsedReadingSubscores || [3, 3, 3, 3, 3]
+      const currentArr = [...baseArr]
+      currentArr[itemIndex] = level
+      const summary = calculateSummaryGradeFromSubscores(currentArr)
 
-          pendingEvaluationsRef.current[enrollmentId] = {
-            ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
-            readingSubscores: currentArr,
-            readingGrade: summary,
-            isOverridden: true
-          }
+      pendingEvaluationsRef.current[enrollmentId] = {
+        ...(pendingEntry || { enrollmentId }),
+        readingSubscores: currentArr,
+        readingGrade: summary,
+        isOverridden: true
+      }
 
-          return {
-            ...student,
-            parsedReadingSubscores: currentArr,
-            evaluation: student.evaluation
-              ? { ...student.evaluation, readingGrade: summary, isOverridden: true }
-              : undefined
-          }
-        } else {
-          const currentArr = [...(student.parsedCompetencySubscores || [3, 3, 3, 3, 3])]
-          currentArr[itemIndex] = level
-          const summary = calculateSummaryGradeFromSubscores(currentArr)
+      setStudents((prev) =>
+        prev.map((student) =>
+          student.enrollmentId !== enrollmentId
+            ? student
+            : {
+                ...student,
+                parsedReadingSubscores: currentArr,
+                evaluation: student.evaluation
+                  ? { ...student.evaluation, readingGrade: summary, isOverridden: true }
+                  : undefined
+              }
+        )
+      )
+    } else {
+      const baseArr = pendingEntry?.competencySubscores || target.parsedCompetencySubscores || [3, 3, 3, 3, 3]
+      const currentArr = [...baseArr]
+      currentArr[itemIndex] = level
+      const summary = calculateSummaryGradeFromSubscores(currentArr)
 
-          pendingEvaluationsRef.current[enrollmentId] = {
-            ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
-            competencySubscores: currentArr,
-            competencyGrade: summary,
-            isOverridden: true
-          }
+      pendingEvaluationsRef.current[enrollmentId] = {
+        ...(pendingEntry || { enrollmentId }),
+        competencySubscores: currentArr,
+        competencyGrade: summary,
+        isOverridden: true
+      }
 
-          return {
-            ...student,
-            parsedCompetencySubscores: currentArr,
-            evaluation: student.evaluation
-              ? { ...student.evaluation, competencyGrade: summary, isOverridden: true }
-              : undefined
-          }
-        }
-      })
-    )
+      setStudents((prev) =>
+        prev.map((student) =>
+          student.enrollmentId !== enrollmentId
+            ? student
+            : {
+                ...student,
+                parsedCompetencySubscores: currentArr,
+                evaluation: student.evaluation
+                  ? { ...student.evaluation, competencyGrade: summary, isOverridden: true }
+                  : undefined
+              }
+        )
+      )
+    }
 
     setSaveStatus('saving')
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current)
+    if (evalDebounceTimerRef.current) {
+      clearTimeout(evalDebounceTimerRef.current)
     }
-    debounceTimerRef.current = setTimeout(() => {
+    evalDebounceTimerRef.current = setTimeout(() => {
       flushPendingEvaluations()
     }, 1000)
   }
@@ -880,18 +859,39 @@ export default function CourseGradebookPage() {
     const count = aspect === 'DESIRABLE' ? 8 : 5
     const fullLevel3 = Array.from({ length: count }, () => 3)
 
+    for (const student of students) {
+      const matchRoom = selectedRoomTab === 'ALL' || student.roomId === selectedRoomTab
+      if (!matchRoom) continue
+      if (aspect === 'DESIRABLE') {
+        pendingEvaluationsRef.current[student.enrollmentId] = {
+          ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+          desirableSubscores: fullLevel3,
+          desirableGrade: 3,
+          isOverridden: true
+        }
+      } else if (aspect === 'READING') {
+        pendingEvaluationsRef.current[student.enrollmentId] = {
+          ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+          readingSubscores: fullLevel3,
+          readingGrade: 3,
+          isOverridden: true
+        }
+      } else {
+        pendingEvaluationsRef.current[student.enrollmentId] = {
+          ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+          competencySubscores: fullLevel3,
+          competencyGrade: 3,
+          isOverridden: true
+        }
+      }
+    }
+
     setStudents((prev) =>
       prev.map((student) => {
         const matchRoom = selectedRoomTab === 'ALL' || student.roomId === selectedRoomTab
         if (!matchRoom) return student
 
         if (aspect === 'DESIRABLE') {
-          pendingEvaluationsRef.current[student.enrollmentId] = {
-            ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
-            desirableSubscores: fullLevel3,
-            desirableGrade: 3,
-            isOverridden: true
-          }
           return {
             ...student,
             parsedDesirableSubscores: fullLevel3,
@@ -900,12 +900,6 @@ export default function CourseGradebookPage() {
               : undefined
           }
         } else if (aspect === 'READING') {
-          pendingEvaluationsRef.current[student.enrollmentId] = {
-            ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
-            readingSubscores: fullLevel3,
-            readingGrade: 3,
-            isOverridden: true
-          }
           return {
             ...student,
             parsedReadingSubscores: fullLevel3,
@@ -914,12 +908,6 @@ export default function CourseGradebookPage() {
               : undefined
           }
         } else {
-          pendingEvaluationsRef.current[student.enrollmentId] = {
-            ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
-            competencySubscores: fullLevel3,
-            competencyGrade: 3,
-            isOverridden: true
-          }
           return {
             ...student,
             parsedCompetencySubscores: fullLevel3,
@@ -931,7 +919,7 @@ export default function CourseGradebookPage() {
       })
     )
 
-    flushPendingEvaluations()
+    void flushPendingEvaluations()
     const levelLabel = aspect === 'COMPETENCY' ? 'ระดับ 3 (ดีมาก)' : 'ระดับ 3 (ดีเยี่ยม)'
     toast.success(`กำหนด${levelLabel} ให้ทุกคนในห้องนี้เรียบร้อยแล้ว`)
   }
@@ -960,18 +948,26 @@ export default function CourseGradebookPage() {
       val = currentMax
     }
 
+    const targetStudent = studentsRef.current.find((s) => s.enrollmentId === enrollmentId)
+    if (!targetStudent) return
+    const pendingEntry = pendingEvaluationsRef.current[enrollmentId]
+
+    const currentP1 = pendingEntry?.attendanceHoursPeriod1 ?? targetStudent.evaluation?.attendanceHoursPeriod1 ?? maxP1
+    const currentP2 = pendingEntry?.attendanceHoursPeriod2 ?? targetStudent.evaluation?.attendanceHoursPeriod2 ?? maxP2
+    const newP1 = period === 1 ? val : currentP1
+    const newP2 = period === 2 ? val : currentP2
+
+    pendingEvaluationsRef.current[enrollmentId] = {
+      ...(pendingEntry || { enrollmentId }),
+      attendanceHoursPeriod1: newP1,
+      attendanceHoursPeriod2: newP2
+    }
+
     setStudents((prev) =>
       prev.map((student) => {
         if (student.enrollmentId !== enrollmentId) return student
 
-        const currentP1 = student.evaluation?.attendanceHoursPeriod1 ?? maxP1
-        const currentP2 = student.evaluation?.attendanceHoursPeriod2 ?? maxP2
-
-        const newP1 = period === 1 ? val : currentP1
-        const newP2 = period === 2 ? val : currentP2
-
         const calcResult = calculateAttendancePercentage(newP1, newP2, maxP1, maxP2)
-
         const prevEval = student.evaluation
         const newTotalScore = prevEval?.totalScore ?? 0
 
@@ -1003,12 +999,6 @@ export default function CourseGradebookPage() {
           overrideReason: prevEval?.overrideReason
         }
 
-        pendingEvaluationsRef.current[enrollmentId] = {
-          ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
-          attendanceHoursPeriod1: newP1,
-          attendanceHoursPeriod2: newP2
-        }
-
         return {
           ...student,
           evaluation: updatedEval
@@ -1017,10 +1007,10 @@ export default function CourseGradebookPage() {
     )
 
     setSaveStatus('saving')
-    if (debounceTimerRef.current) {
-      clearTimeout(debounceTimerRef.current)
+    if (evalDebounceTimerRef.current) {
+      clearTimeout(evalDebounceTimerRef.current)
     }
-    debounceTimerRef.current = setTimeout(() => {
+    evalDebounceTimerRef.current = setTimeout(() => {
       flushPendingEvaluations()
     }, 1000)
   }
@@ -1034,6 +1024,16 @@ export default function CourseGradebookPage() {
 
     const maxP1 = course?.attendanceMaxPeriod1 ?? 20
     const maxP2 = course?.attendanceMaxPeriod2 ?? 20
+
+    for (const student of students) {
+      const matchRoom = selectedRoomTab === 'ALL' || student.roomId === selectedRoomTab
+      if (!matchRoom) continue
+      pendingEvaluationsRef.current[student.enrollmentId] = {
+        ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+        attendanceHoursPeriod1: maxP1,
+        attendanceHoursPeriod2: maxP2
+      }
+    }
 
     setStudents((prev) =>
       prev.map((student) => {
@@ -1067,12 +1067,6 @@ export default function CourseGradebookPage() {
           overrideReason: prevEval?.overrideReason
         }
 
-        pendingEvaluationsRef.current[student.enrollmentId] = {
-          ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
-          attendanceHoursPeriod1: maxP1,
-          attendanceHoursPeriod2: maxP2
-        }
-
         return {
           ...student,
           evaluation: updatedEval
@@ -1080,7 +1074,7 @@ export default function CourseGradebookPage() {
       })
     )
 
-    flushPendingEvaluations()
+    void flushPendingEvaluations()
     toast.success('บันทึกเวลาเรียนเต็ม 100% ให้ทุกคนในห้องนี้เรียบร้อยแล้ว')
   }
 
@@ -1253,132 +1247,74 @@ export default function CourseGradebookPage() {
     }
   }
 
-  // Open Course Info Modal for ปพ.5
+  const handleSyncCourseStudents = async () => {
+    setIsSyncingStudents(true)
+    try {
+      const res = await fetchApi<{
+        message: string
+        result?: {
+          enrollmentsAdded?: number
+          enrollmentsUpdated?: number
+          enrollmentsRemoved?: number
+        }
+      }>(`/api/courses/${courseId}/sync-students`, {
+        method: 'POST'
+      })
+      const r = res.result
+      toast.success(
+        `ซิงค์รายชื่อนักเรียนสำเร็จ (เพิ่มใหม่ ${r?.enrollmentsAdded ?? 0}, อัปเดตเลขที่ ${r?.enrollmentsUpdated ?? 0})`
+      )
+      await loadGradebook()
+    } catch (err) {
+      toast.error((err as Error).message || 'ไม่สามารถซิงค์รายชื่อนักเรียนได้')
+    } finally {
+      setIsSyncingStudents(false)
+    }
+  }
+
+  // Open Course Info & PP5 Attachments Modal
   const handleOpenCourseInfo = () => {
     if (!course) return
-    setInfoCourseCode(course.courseCode || '')
-    setInfoCourseName(course.courseName || '')
-    setInfoCredits(course.credits || 1.0)
-    setInfoTotalHours(course.totalHours || 40)
-    setInfoCourseType(course.courseType || 'BASIC')
-    setInfoDepartment(course.department || '')
-    setInfoDescription(course.description || '')
-    setInfoStructureData(course.structureData || '')
     setIsCourseInfoModalOpen(true)
   }
 
-  // Save Course Info and Description
-  const handleSaveCourseInfo = async (e: React.FormEvent) => {
-    e.preventDefault()
-    if (!infoCourseCode.trim() || !infoCourseName.trim()) {
-      toast.error('กรุณาระบุรหัสวิชาและชื่อวิชา')
-      return
-    }
-
-    try {
-      setIsSavingCourseInfo(true)
-      const res = await fetchApi<{ message: string; course: CourseDetail }>(
-        `/api/courses/${courseId}`,
-        {
-          method: 'PUT',
-          body: JSON.stringify({
-            courseCode: infoCourseCode.trim(),
-            courseName: infoCourseName.trim(),
-            credits: Number(infoCredits),
-            totalHours: Number(infoTotalHours),
-            courseType: infoCourseType,
-            department: infoDepartment,
-            description: infoDescription,
-            structureData: infoStructureData
-          })
-        }
-      )
-      toast.success(res.message || 'บันทึกข้อมูลรายวิชาสำเร็จ')
-      setIsCourseInfoModalOpen(false)
-      await loadGradebook()
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการบันทึกข้อมูลรายวิชา'
-      toast.error(msg)
-    } finally {
-      setIsSavingCourseInfo(false)
-    }
-  }
-
-  // Course Attachment Upload & Delete handlers
-  const [isUploadingDescription, setIsUploadingDescription] = React.useState(false)
-  const [isUploadingStructure, setIsUploadingStructure] = React.useState(false)
-
-  const handleUploadAttachment = async (
-    type: 'description' | 'structure',
-    fileOrFiles: FileList | File[] | File
+  // Notify AutoSGS Browser Extension (Cross-Tab Smart Handoff)
+  const notifyAutoSGSExtension = (
+    mode: AutoSGSExportMode,
+    tsv: string,
+    roomLabel: string,
+    studentCount: number
   ) => {
-    const formData = new FormData()
-    formData.append('type', type)
-
-    if (fileOrFiles instanceof File) {
-      formData.append('files', fileOrFiles)
-    } else {
-      const arr = Array.from(fileOrFiles)
-      for (const f of arr) {
-        formData.append('files', f)
-      }
-    }
-
-    const setUploading = type === 'description' ? setIsUploadingDescription : setIsUploadingStructure
-    setUploading(true)
-    try {
-      const res = await fetch(`/api/courses/${courseId}/attachments`, {
-        method: 'POST',
-        body: formData
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        throw new Error(data.error || 'อัปโหลดไฟล์ไม่สำเร็จ')
-      }
-      toast.success('อัปโหลดไฟล์แนบเรียบร้อยแล้ว')
-      await loadGradebook()
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการอัปโหลด'
-      toast.error(msg)
-    } finally {
-      setUploading(false)
-    }
-  }
-
-  const handleDeleteAttachment = async (type: 'description' | 'structure', fileIndex?: number) => {
-    const confirmMsg =
-      fileIndex !== undefined
-        ? 'ยืนยันลบไฟล์/รูปภาพนี้?'
-        : 'ยืนยันลบไฟล์แนบทั้งหมดในส่วนนี้?'
-    if (!confirm(confirmMsg)) return
-
-    try {
-      const query = fileIndex !== undefined ? `?index=${fileIndex}` : ''
-      const res = await fetch(`/api/courses/${courseId}/attachments/${type}${query}`, {
-        method: 'DELETE'
-      })
-      if (!res.ok) {
-        const data = await res.json().catch(() => ({}))
-        throw new Error(data.error || 'ลบไฟล์ไม่สำเร็จ')
-      }
-      toast.success('ลบไฟล์แนบเรียบร้อยแล้ว')
-      await loadGradebook()
-    } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการลบไฟล์'
-      toast.error(msg)
-    }
+    if (typeof window === 'undefined') return
+    window.postMessage(
+      {
+        type: AUTOSGS_NEWTEA_MESSAGE_TYPE,
+        payload: {
+          tsv,
+          mode,
+          roomLabel,
+          courseCode: course?.courseCode,
+          studentCount,
+          timestamp: Date.now()
+        }
+      },
+      window.location.origin
+    )
   }
 
   // Core AutoSGS exporter for a given target list of students and room label
-  const executeAutoSGSExport = (
+  const executeAutoSGSExport = async (
     mode: AutoSGSExportMode,
     targetStudents: GradebookStudent[],
     roomLabel: string
   ) => {
-    if (targetStudents.length === 0) {
+    const sortedStudents = [...targetStudents].sort((a, b) => a.seatNo - b.seatNo)
+    if (sortedStudents.length === 0) {
       toast.warning(`ไม่มีข้อมูลนักเรียนใน${roomLabel}`)
       return
     }
+
+    await flushAllPending()
 
     if (mode === 'SCORES_MIDTERM') {
       const targetCols = scoreColumns.filter((col) => col.periodType === 1 || col.periodType === 2)
@@ -1386,10 +1322,15 @@ export default function CourseGradebookPage() {
         toast.warning('ไม่พบคอลัมน์คะแนนช่วงก่อนกลางภาคหรือกลางภาค')
         return
       }
-      const tsv = formatAutoSGSText('SCORES_MIDTERM', targetStudents, scoreColumns)
-      navigator.clipboard.writeText(tsv)
+      const tsv = formatAutoSGSText('SCORES_MIDTERM', sortedStudents, scoreColumns)
+      const ok = await copyTextToClipboard(tsv)
+      if (!ok) {
+        toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
+        return
+      }
+      notifyAutoSGSExtension('SCORES_MIDTERM', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกคะแนนก่อนกลางภาค+กลางภาค ${roomLabel} (${targetCols.length} ช่อง, ${targetStudents.length} คน) สำหรับ AutoSGS v1.1.3+ เรียบร้อยแล้ว (เปิดเว็บ SGS แล้วกด F2 ได้ทันที)`
+        `คัดลอกคะแนนก่อนกลางภาค+กลางภาค ${roomLabel} (${targetCols.length} ช่อง, ${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
       )
       return
     }
@@ -1400,28 +1341,43 @@ export default function CourseGradebookPage() {
         toast.warning('ไม่พบคอลัมน์คะแนนช่วงหลังกลางภาคหรือปลายภาค')
         return
       }
-      const tsv = formatAutoSGSText('SCORES_FINAL', targetStudents, scoreColumns)
-      navigator.clipboard.writeText(tsv)
+      const tsv = formatAutoSGSText('SCORES_FINAL', sortedStudents, scoreColumns)
+      const ok = await copyTextToClipboard(tsv)
+      if (!ok) {
+        toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
+        return
+      }
+      notifyAutoSGSExtension('SCORES_FINAL', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกคะแนนหลังกลางภาค+ปลายภาค ${roomLabel} (${targetCols.length} ช่อง, ${targetStudents.length} คน) สำหรับ AutoSGS v1.1.3+ เรียบร้อยแล้ว (เปิดเว็บ SGS แล้วกด F2 ได้ทันที)`
+        `คัดลอกคะแนนหลังกลางภาค+ปลายภาค ${roomLabel} (${targetCols.length} ช่อง, ${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
       )
       return
     }
 
     if (mode === 'DESIRABLE') {
-      const tsv = formatAutoSGSText('DESIRABLE', targetStudents, scoreColumns)
-      navigator.clipboard.writeText(tsv)
+      const tsv = formatAutoSGSText('DESIRABLE', sortedStudents, scoreColumns)
+      const ok = await copyTextToClipboard(tsv)
+      if (!ok) {
+        toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
+        return
+      }
+      notifyAutoSGSExtension('DESIRABLE', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกคุณลักษณะ 8 ช่อง ${roomLabel} (${targetStudents.length} คน) สำหรับ AutoSGS v1.1.3+ เรียบร้อยแล้ว (มี 4 Tab ท้ายแถว)`
+        `คัดลอกคุณลักษณะ 8 ช่อง ${roomLabel} (${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
       )
       return
     }
 
     if (mode === 'READING') {
-      const tsv = formatAutoSGSText('READING', targetStudents, scoreColumns)
-      navigator.clipboard.writeText(tsv)
+      const tsv = formatAutoSGSText('READING', sortedStudents, scoreColumns)
+      const ok = await copyTextToClipboard(tsv)
+      if (!ok) {
+        toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
+        return
+      }
+      notifyAutoSGSExtension('READING', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกการอ่าน คิดวิเคราะห์ฯ 5 ช่อง ${roomLabel} (${targetStudents.length} คน) สำหรับ AutoSGS v1.1.3+ เรียบร้อยแล้ว (มี 3 Tab ท้ายแถว)`
+        `คัดลอกการอ่าน คิดวิเคราะห์ฯ 5 ช่อง ${roomLabel} (${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
       )
       return
     }
@@ -1436,20 +1392,24 @@ export default function CourseGradebookPage() {
       return
     }
 
-    executeAutoSGSExport(mode, filteredStudents, `ห้อง ${selectedRoomTab}`)
+    const fullRoomStudents = activeStudents.filter((s) => s.roomId === selectedRoomTab)
+    if (searchQuery.trim() !== '') {
+      toast.info(`คัดลอกข้อมูลครบทั้งห้อง ${selectedRoomTab} (${fullRoomStudents.length} คน) โดยไม่ติดตัวกรองค้นหา`)
+    }
+    void executeAutoSGSExport(mode, fullRoomStudents, `ห้อง ${selectedRoomTab}`)
   }
 
   const handleSelectRoomForAutoSGS = (roomId: string) => {
     if (!pendingAutoSGSMode) return
-    const roomStudents = students.filter((s) => s.roomId === roomId)
-    executeAutoSGSExport(pendingAutoSGSMode, roomStudents, `ห้อง ${roomId}`)
+    const roomStudents = activeStudents.filter((s) => s.roomId === roomId)
+    void executeAutoSGSExport(pendingAutoSGSMode, roomStudents, `ห้อง ${roomId}`)
     setIsAutoSGSRoomModalOpen(false)
     setPendingAutoSGSMode(null)
   }
 
   const handleExportAllRoomsForAutoSGS = () => {
     if (!pendingAutoSGSMode) return
-    executeAutoSGSExport(pendingAutoSGSMode, students, 'รวมทุกห้อง')
+    executeAutoSGSExport(pendingAutoSGSMode, activeStudents, 'รวมทุกห้อง')
     setIsAutoSGSRoomModalOpen(false)
     setPendingAutoSGSMode(null)
   }
@@ -1532,6 +1492,509 @@ export default function CourseGradebookPage() {
       setIsSavingOverride(false)
     }
   }
+
+  const handleGridPaste = (
+    e: React.ClipboardEvent<HTMLInputElement>,
+    startRowIndex: number,
+    startColIndex: number
+  ) => {
+    const rawText = e.clipboardData.getData('text/plain')
+    const rawGrid = parseClipboardGrid(rawText)
+    if (!isMultiCellGrid(rawGrid)) return
+
+    e.preventDefault()
+
+    if (!isCurrentRoomEditable) {
+      toast.warning('โหมดอ่านอย่างเดียว: คุณไม่มีสิทธิ์แก้ไขข้อมูลห้องนี้')
+      return
+    }
+
+    const skippedHeader = detectHeaderRow(rawGrid, activeMode === 'SCORES')
+    const grid = skippedHeader ? rawGrid.slice(1) : rawGrid
+    if (grid.length === 0) return
+
+    if (
+      (activeMode === 'DESIRABLE' || activeMode === 'READING' || activeMode === 'COMPETENCY') &&
+      isRoundLocked(3)
+    ) {
+      toast.warning('ไม่สามารถวางข้อมูลได้ เนื่องจากส่งตรวจระยะที่ 3 แล้วและถูกล็อกการแก้ไข')
+      return
+    }
+
+    let updatedCells = 0
+    let clearedCells = 0
+    let skippedLocked = 0
+    let skippedInactive = 0
+    let skippedInvalid = 0
+    let clampedCount = 0
+    let truncatedRows = 0
+    let truncatedCols = 0
+
+    const prevSnapshotMap = new Map<string, GradebookStudent>()
+    const nextStudentMap = new Map<string, GradebookStudent>()
+
+    if (activeMode === 'SCORES') {
+      const touchedScoreKeys: Array<{ enrollmentId: string; scoreColumnId: string }> = []
+
+      for (let rOffset = 0; rOffset < grid.length; rOffset++) {
+        const rowIdx = startRowIndex + rOffset
+        if (rowIdx >= filteredStudents.length) {
+          truncatedRows++
+          continue
+        }
+
+        const student = filteredStudents[rowIdx]
+        if (student.studentStatus && student.studentStatus !== 'ACTIVE') {
+          skippedInactive++
+          continue
+        }
+
+        const rowCells = grid[rOffset]
+        const newScores = { ...student.scores }
+        const newAbsentMap = { ...student.absentMap }
+        let studentChanged = false
+
+        for (let cOffset = 0; cOffset < rowCells.length; cOffset++) {
+          const colIdx = startColIndex + cOffset
+          if (colIdx >= scoreColumns.length) {
+            truncatedCols++
+            continue
+          }
+
+          const col = scoreColumns[colIdx]
+          if (isPeriodLocked(col.periodType)) {
+            skippedLocked++
+            continue
+          }
+
+          const parsed = parseScoreCellInput(rowCells[cOffset], col.maxScore)
+          if (parsed.kind === 'invalid') {
+            skippedInvalid++
+            continue
+          }
+
+          let score = 0
+          let isAbsent = false
+          if (parsed.kind === 'empty') {
+            delete newScores[col.id]
+            newAbsentMap[col.id] = false
+            clearedCells++
+            updatedCells++
+          } else if (parsed.kind === 'absent') {
+            isAbsent = true
+            score = 0
+            newScores[col.id] = 0
+            newAbsentMap[col.id] = true
+            updatedCells++
+          } else {
+            score = parsed.value
+            newScores[col.id] = score
+            newAbsentMap[col.id] = false
+            updatedCells++
+            if (parsed.clamped) clampedCount++
+          }
+
+          studentChanged = true
+          const pendingKey = `${student.enrollmentId}_${col.id}`
+          pendingScoresRef.current[pendingKey] = {
+            enrollmentId: student.enrollmentId,
+            scoreColumnId: col.id,
+            score,
+            isAbsent
+          }
+          touchedScoreKeys.push({ enrollmentId: student.enrollmentId, scoreColumnId: col.id })
+        }
+
+        if (studentChanged) {
+          prevSnapshotMap.set(student.enrollmentId, student)
+          const evalResult = evaluateStudent({
+            scores: newScores,
+            absentMap: newAbsentMap,
+            columns: columnDefsForCalc,
+            attendancePercentage: student.evaluation?.attendancePercentage ?? 100,
+            specialGrade: student.evaluation?.specialGrade,
+            isOverridden: student.evaluation?.isOverridden,
+            overrideDesirable: student.evaluation?.desirableGrade,
+            overrideReading: student.evaluation?.readingGrade,
+            overrideCompetency: student.evaluation?.competencyGrade,
+            criteriaConfig
+          })
+
+          nextStudentMap.set(student.enrollmentId, {
+            ...student,
+            scores: newScores,
+            absentMap: newAbsentMap,
+            parsedDesirableSubscores: student.evaluation?.isOverridden
+              ? student.parsedDesirableSubscores
+              : evalResult.desirableSubscores,
+            parsedReadingSubscores: student.evaluation?.isOverridden
+              ? student.parsedReadingSubscores
+              : evalResult.readingSubscores,
+            parsedCompetencySubscores: student.evaluation?.isOverridden
+              ? student.parsedCompetencySubscores
+              : evalResult.competencySubscores,
+            evaluation: student.evaluation
+              ? {
+                  ...student.evaluation,
+                  totalScore: evalResult.totalScore,
+                  grade: evalResult.grade,
+                  specialGrade: evalResult.specialGrade,
+                  desirableGrade: evalResult.desirableGrade,
+                  readingGrade: evalResult.readingGrade,
+                  competencyGrade: evalResult.competencyGrade
+                }
+              : undefined
+          })
+        }
+      }
+
+      if (updatedCells > 0) {
+        setStudents((prev) => prev.map((s) => nextStudentMap.get(s.enrollmentId) ?? s))
+        setSaveStatus('saving')
+        if (scoreDebounceTimerRef.current) clearTimeout(scoreDebounceTimerRef.current)
+        scoreDebounceTimerRef.current = setTimeout(() => {
+          flushPendingScores()
+        }, 1000)
+      }
+
+      const undoScores = () => {
+        setStudents((prev) => prev.map((s) => prevSnapshotMap.get(s.enrollmentId) ?? s))
+        for (const { enrollmentId, scoreColumnId } of touchedScoreKeys) {
+          const prevStudent = prevSnapshotMap.get(enrollmentId)
+          if (!prevStudent) continue
+          const prevAbsent = Boolean(prevStudent.absentMap[scoreColumnId])
+          const prevScore = prevAbsent ? 0 : (prevStudent.scores[scoreColumnId] ?? 0)
+          pendingScoresRef.current[`${enrollmentId}_${scoreColumnId}`] = {
+            enrollmentId,
+            scoreColumnId,
+            score: prevScore,
+            isAbsent: prevAbsent
+          }
+        }
+        setSaveStatus('saving')
+        void flushPendingScores()
+        toast.success('ย้อนคืนคะแนนเดิมเรียบร้อยแล้ว')
+      }
+
+      showPasteSummaryToast(updatedCells, clearedCells, skippedHeader, clampedCount, skippedLocked, skippedInactive, skippedInvalid, truncatedRows, truncatedCols, undoScores)
+      return
+    }
+
+    if (activeMode === 'ATTENDANCE') {
+      const maxP1 = course?.attendanceMaxPeriod1 ?? 20
+      const maxP2 = course?.attendanceMaxPeriod2 ?? 20
+
+      for (let rOffset = 0; rOffset < grid.length; rOffset++) {
+        const rowIdx = startRowIndex + rOffset
+        if (rowIdx >= filteredStudents.length) {
+          truncatedRows++
+          continue
+        }
+
+        const student = filteredStudents[rowIdx]
+        if (student.studentStatus && student.studentStatus !== 'ACTIVE') {
+          skippedInactive++
+          continue
+        }
+
+        const rowCells = grid[rOffset]
+        const pendingEntry = pendingEvaluationsRef.current[student.enrollmentId]
+        let newP1 = pendingEntry?.attendanceHoursPeriod1 ?? student.evaluation?.attendanceHoursPeriod1 ?? maxP1
+        let newP2 = pendingEntry?.attendanceHoursPeriod2 ?? student.evaluation?.attendanceHoursPeriod2 ?? maxP2
+        let studentChanged = false
+
+        for (let cOffset = 0; cOffset < rowCells.length; cOffset++) {
+          const colIdx = startColIndex + cOffset
+          if (colIdx >= 2) {
+            truncatedCols++
+            continue
+          }
+
+          const isColLocked = colIdx === 0 ? isRoundLocked(1) : isRoundLocked(3)
+          if (isColLocked) {
+            skippedLocked++
+            continue
+          }
+
+          const maxHours = colIdx === 0 ? maxP1 : maxP2
+          const parsed = parseAttendanceCellInput(rowCells[cOffset], maxHours)
+          if (parsed.kind === 'invalid') {
+            skippedInvalid++
+            continue
+          }
+
+          const val = parsed.kind === 'empty' ? 0 : parsed.value
+          if (parsed.kind === 'empty') clearedCells++
+          else if (parsed.clamped) clampedCount++
+
+          if (colIdx === 0) newP1 = val
+          else newP2 = val
+
+          updatedCells++
+          studentChanged = true
+        }
+
+        if (studentChanged) {
+          prevSnapshotMap.set(student.enrollmentId, student)
+          pendingEvaluationsRef.current[student.enrollmentId] = {
+            ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+            attendanceHoursPeriod1: newP1,
+            attendanceHoursPeriod2: newP2
+          }
+
+          const calcResult = calculateAttendancePercentage(newP1, newP2, maxP1, maxP2)
+          const prevEval = student.evaluation
+          const newTotalScore = prevEval?.totalScore ?? 0
+          let newSpecialGrade = prevEval?.specialGrade
+          let newGrade = prevEval?.grade ?? '0'
+
+          if (calcResult.isMs) {
+            newSpecialGrade = 'มส'
+            newGrade = '0'
+          } else if (newSpecialGrade === 'มส') {
+            newSpecialGrade = undefined
+            newGrade = calculateStandardGrade(newTotalScore)
+          }
+
+          nextStudentMap.set(student.enrollmentId, {
+            ...student,
+            evaluation: {
+              id: prevEval?.id || '',
+              enrollmentId: student.enrollmentId,
+              attendanceHoursPeriod1: newP1,
+              attendanceHoursPeriod2: newP2,
+              attendanceHours: Math.round(newP1 + newP2),
+              attendancePercentage: calcResult.attendancePercentage,
+              totalScore: newTotalScore,
+              grade: newGrade,
+              specialGrade: newSpecialGrade,
+              desirableGrade: prevEval?.desirableGrade ?? 3,
+              readingGrade: prevEval?.readingGrade ?? 3,
+              competencyGrade: prevEval?.competencyGrade ?? 3,
+              isOverridden: prevEval?.isOverridden ?? false,
+              overrideReason: prevEval?.overrideReason
+            }
+          })
+        }
+      }
+
+      if (updatedCells > 0) {
+        setStudents((prev) => prev.map((s) => nextStudentMap.get(s.enrollmentId) ?? s))
+        setSaveStatus('saving')
+        if (evalDebounceTimerRef.current) clearTimeout(evalDebounceTimerRef.current)
+        evalDebounceTimerRef.current = setTimeout(() => {
+          flushPendingEvaluations()
+        }, 1000)
+      }
+
+      const undoAttendance = () => {
+        setStudents((prev) => prev.map((s) => prevSnapshotMap.get(s.enrollmentId) ?? s))
+        prevSnapshotMap.forEach((prevStudent, enrollmentId) => {
+          pendingEvaluationsRef.current[enrollmentId] = {
+            ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
+            attendanceHoursPeriod1: prevStudent.evaluation?.attendanceHoursPeriod1 ?? maxP1,
+            attendanceHoursPeriod2: prevStudent.evaluation?.attendanceHoursPeriod2 ?? maxP2
+          }
+        })
+        setSaveStatus('saving')
+        void flushPendingEvaluations()
+        toast.success('ย้อนคืนเวลาเรียนเดิมเรียบร้อยแล้ว')
+      }
+
+      showPasteSummaryToast(updatedCells, clearedCells, skippedHeader, clampedCount, skippedLocked, skippedInactive, skippedInvalid, truncatedRows, truncatedCols, undoAttendance)
+      return
+    }
+
+    // DESIRABLE (8 cols) | READING (5 cols) | COMPETENCY (5 cols)
+    const maxCols = activeMode === 'DESIRABLE' ? 8 : 5
+    const defaultSubscores = activeMode === 'DESIRABLE' ? [3, 3, 3, 3, 3, 3, 3, 3] : [3, 3, 3, 3, 3]
+
+    for (let rOffset = 0; rOffset < grid.length; rOffset++) {
+      const rowIdx = startRowIndex + rOffset
+      if (rowIdx >= filteredStudents.length) {
+        truncatedRows++
+        continue
+      }
+
+      const student = filteredStudents[rowIdx]
+      if (student.studentStatus && student.studentStatus !== 'ACTIVE') {
+        skippedInactive++
+        continue
+      }
+
+      const rowCells = grid[rOffset]
+      const pendingEntry = pendingEvaluationsRef.current[student.enrollmentId]
+      const baseArr =
+        activeMode === 'DESIRABLE'
+          ? (pendingEntry?.desirableSubscores || student.parsedDesirableSubscores || defaultSubscores)
+          : activeMode === 'READING'
+          ? (pendingEntry?.readingSubscores || student.parsedReadingSubscores || defaultSubscores)
+          : (pendingEntry?.competencySubscores || student.parsedCompetencySubscores || defaultSubscores)
+      const currentArr = [...baseArr]
+      let studentChanged = false
+
+      for (let cOffset = 0; cOffset < rowCells.length; cOffset++) {
+        const colIdx = startColIndex + cOffset
+        if (colIdx >= maxCols) {
+          truncatedCols++
+          continue
+        }
+
+        const parsed = parseSubscoreCellInput(rowCells[cOffset])
+        if (parsed.kind === 'invalid') {
+          skippedInvalid++
+          continue
+        }
+
+        const level = parsed.kind === 'empty' ? 0 : parsed.value
+        if (parsed.kind === 'empty') clearedCells++
+        else if (parsed.clamped) clampedCount++
+
+        currentArr[colIdx] = level
+        updatedCells++
+        studentChanged = true
+      }
+
+      if (studentChanged) {
+        prevSnapshotMap.set(student.enrollmentId, student)
+        const summary = calculateSummaryGradeFromSubscores(currentArr)
+
+        if (activeMode === 'DESIRABLE') {
+          pendingEvaluationsRef.current[student.enrollmentId] = {
+            ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+            desirableSubscores: currentArr,
+            desirableGrade: summary,
+            isOverridden: true
+          }
+          nextStudentMap.set(student.enrollmentId, {
+            ...student,
+            parsedDesirableSubscores: currentArr,
+            evaluation: student.evaluation ? { ...student.evaluation, desirableGrade: summary } : undefined
+          })
+        } else if (activeMode === 'READING') {
+          pendingEvaluationsRef.current[student.enrollmentId] = {
+            ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+            readingSubscores: currentArr,
+            readingGrade: summary,
+            isOverridden: true
+          }
+          nextStudentMap.set(student.enrollmentId, {
+            ...student,
+            parsedReadingSubscores: currentArr,
+            evaluation: student.evaluation ? { ...student.evaluation, readingGrade: summary } : undefined
+          })
+        } else {
+          pendingEvaluationsRef.current[student.enrollmentId] = {
+            ...(pendingEvaluationsRef.current[student.enrollmentId] || { enrollmentId: student.enrollmentId }),
+            competencySubscores: currentArr,
+            competencyGrade: summary,
+            isOverridden: true
+          }
+          nextStudentMap.set(student.enrollmentId, {
+            ...student,
+            parsedCompetencySubscores: currentArr,
+            evaluation: student.evaluation ? { ...student.evaluation, competencyGrade: summary } : undefined
+          })
+        }
+      }
+    }
+
+    if (updatedCells > 0) {
+      setStudents((prev) => prev.map((s) => nextStudentMap.get(s.enrollmentId) ?? s))
+      setSaveStatus('saving')
+      if (evalDebounceTimerRef.current) clearTimeout(evalDebounceTimerRef.current)
+      evalDebounceTimerRef.current = setTimeout(() => {
+        flushPendingEvaluations()
+      }, 1000)
+    }
+
+    const undoSubscores = () => {
+      setStudents((prev) => prev.map((s) => prevSnapshotMap.get(s.enrollmentId) ?? s))
+      prevSnapshotMap.forEach((prevStudent, enrollmentId) => {
+        if (activeMode === 'DESIRABLE') {
+          pendingEvaluationsRef.current[enrollmentId] = {
+            ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
+            desirableSubscores: prevStudent.parsedDesirableSubscores || defaultSubscores,
+            desirableGrade: prevStudent.evaluation?.desirableGrade ?? 3,
+            isOverridden: prevStudent.evaluation?.isOverridden ?? false
+          }
+        } else if (activeMode === 'READING') {
+          pendingEvaluationsRef.current[enrollmentId] = {
+            ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
+            readingSubscores: prevStudent.parsedReadingSubscores || defaultSubscores,
+            readingGrade: prevStudent.evaluation?.readingGrade ?? 3,
+            isOverridden: prevStudent.evaluation?.isOverridden ?? false
+          }
+        } else {
+          pendingEvaluationsRef.current[enrollmentId] = {
+            ...(pendingEvaluationsRef.current[enrollmentId] || { enrollmentId }),
+            competencySubscores: prevStudent.parsedCompetencySubscores || defaultSubscores,
+            competencyGrade: prevStudent.evaluation?.competencyGrade ?? 3,
+            isOverridden: prevStudent.evaluation?.isOverridden ?? false
+          }
+        }
+      })
+      setSaveStatus('saving')
+      void flushPendingEvaluations()
+      toast.success('ย้อนคืนผลการประเมินเดิมเรียบร้อยแล้ว')
+    }
+
+    showPasteSummaryToast(updatedCells, clearedCells, skippedHeader, clampedCount, skippedLocked, skippedInactive, skippedInvalid, truncatedRows, truncatedCols, undoSubscores)
+  }
+
+  const showPasteSummaryToast = (
+    updatedCells: number,
+    clearedCells: number,
+    skippedHeader: boolean,
+    clampedCount: number,
+    skippedLocked: number,
+    skippedInactive: number,
+    skippedInvalid: number,
+    truncatedRows: number,
+    truncatedCols: number,
+    onUndo: () => void
+  ) => {
+    const details: string[] = []
+    if (clearedCells > 0) details.push(`ล้างค่า ${clearedCells}`)
+    if (skippedHeader) details.push('ข้ามหัวตาราง 1 แถว')
+    if (clampedCount > 0) details.push(`ปรับค่าเกินขอบเขต ${clampedCount}`)
+    if (skippedLocked > 0) details.push(`ข้ามช่องล็อก ${skippedLocked}`)
+    if (skippedInactive > 0) details.push(`ข้าม นร.ไม่ปกติ ${skippedInactive} แถว`)
+    if (skippedInvalid > 0) details.push(`ข้ามค่าไม่ถูกต้อง ${skippedInvalid}`)
+    if (truncatedRows > 0 || truncatedCols > 0) details.push('ข้อมูลเกินขนาดตารางถูกตัด')
+    if (searchQuery.trim()) details.push('วางลงเฉพาะผลที่ค้นหาอยู่')
+
+    const suffix = details.length > 0 ? ` (${details.join(', ')})` : ''
+    if (updatedCells === 0) {
+      toast.warning(`ไม่มีช่องที่ถูกอัปเดต${suffix}`)
+      return
+    }
+
+    toast.success(`วางข้อมูลสำเร็จ ${updatedCells} ช่อง${suffix}`, {
+      duration: 8000,
+      action: {
+        label: 'เลิกทำ (Undo)',
+        onClick: onUndo
+      }
+    })
+  }
+
+  const handlersRef = React.useRef({
+    handleScoreChange,
+    handleSubscoreChange,
+    handleAttendanceChange,
+    handleGridPaste,
+    openOverrideModal
+  })
+  React.useEffect(() => {
+    handlersRef.current = {
+      handleScoreChange,
+      handleSubscoreChange,
+      handleAttendanceChange,
+      handleGridPaste,
+      openOverrideModal
+    }
+  })
 
   // Columns definition based on activeMode
   const columns: ColumnDef<GradebookStudent>[] = React.useMemo(() => {
@@ -1642,8 +2105,9 @@ export default function CourseGradebookPage() {
                 value={p1}
                 disabled={isCellDisabled}
                 onChange={(e) =>
-                  handleAttendanceChange(info.row.original.enrollmentId, 1, e.target.value)
+                  handlersRef.current.handleAttendanceChange(info.row.original.enrollmentId, 1, e.target.value)
                 }
+                onPaste={(e) => handlersRef.current.handleGridPaste(e, rIdx, 0)}
                 onKeyDown={(e) => handleKeyDown(e, rIdx, 0)}
                 onFocus={(e) => e.target.select()}
                 title={
@@ -1696,8 +2160,9 @@ export default function CourseGradebookPage() {
                 value={p2}
                 disabled={isCellDisabled}
                 onChange={(e) =>
-                  handleAttendanceChange(info.row.original.enrollmentId, 2, e.target.value)
+                  handlersRef.current.handleAttendanceChange(info.row.original.enrollmentId, 2, e.target.value)
                 }
+                onPaste={(e) => handlersRef.current.handleGridPaste(e, rIdx, 1)}
                 onKeyDown={(e) => handleKeyDown(e, rIdx, 1)}
                 onFocus={(e) => e.target.select()}
                 title={
@@ -1753,8 +2218,8 @@ export default function CourseGradebookPage() {
             const isMs = pct < 80
             return (
               <span
-                className={`font-mono text-xs text-center block ${
-                  isMs ? 'text-red-600 font-extrabold' : 'text-foreground font-bold'
+                className={`font-mono tabular-nums text-xs text-center block ${
+                  isMs ? 'text-red-600 dark:text-red-400 font-extrabold' : 'text-foreground font-bold'
                 }`}
               >
                 {pct}%
@@ -1826,8 +2291,9 @@ export default function CourseGradebookPage() {
                 value={displayVal}
                 disabled={isCellDisabled}
                 onChange={(e) =>
-                  handleScoreChange(info.row.original.enrollmentId, col.id, e.target.value, col.maxScore)
+                  handlersRef.current.handleScoreChange(info.row.original.enrollmentId, col.id, e.target.value, col.maxScore)
                 }
+                onPaste={(e) => handlersRef.current.handleGridPaste(e, rIdx, cIdx)}
                 onKeyDown={(e) => handleKeyDown(e, rIdx, cIdx)}
                 onFocus={(e) => e.target.select()}
                 title={
@@ -1847,7 +2313,7 @@ export default function CourseGradebookPage() {
                     ? `${rawScore}/${col.maxScore} คะแนน`
                     : undefined
                 }
-                className={`w-12 mx-auto block text-center py-1 px-0.5 rounded-lg border font-mono font-semibold focus:outline-none focus:ring-2 focus:ring-brand-500 hover:border-brand-500/50 transition-all text-xs ${
+                className={`w-12 mx-auto block text-center py-1 px-0.5 rounded-lg border font-mono tabular-nums font-semibold focus:outline-none focus:ring-2 focus:ring-brand-500 hover:border-brand-500/50 transition-all text-xs ${
                   isCellDisabled
                     ? 'opacity-40 cursor-not-allowed bg-muted/50 border-border/60 text-muted-foreground'
                     : isAbsent
@@ -1869,7 +2335,7 @@ export default function CourseGradebookPage() {
           id: 'totalScore',
           header: 'รวม',
           cell: (info) => (
-            <span className="font-mono font-bold text-xs text-foreground text-center block">
+            <span className="font-mono tabular-nums font-bold text-xs text-foreground text-center block">
               {info.row.original.evaluation?.totalScore ?? 0}
             </span>
           )
@@ -1882,8 +2348,8 @@ export default function CourseGradebookPage() {
             const isMs = evalData?.specialGrade === 'มส' || (evalData?.attendancePercentage ?? 100) < 80
             const isR = evalData?.specialGrade === 'ร'
 
-            if (isMs) return <span className="text-red-600 font-extrabold text-xs block text-center">มส</span>
-            if (isR) return <span className="text-amber-600 font-extrabold text-xs block text-center">ร</span>
+            if (isMs) return <span className="text-red-600 dark:text-red-400 font-extrabold text-xs block text-center">มส</span>
+            if (isR) return <span className="text-amber-600 dark:text-amber-400 font-extrabold text-xs block text-center">ร</span>
             return (
               <span className="text-brand-600 dark:text-brand-400 font-bold text-xs block text-center">
                 {evalData?.grade ?? '0'}
@@ -1900,8 +2366,8 @@ export default function CourseGradebookPage() {
             const isMs = pct < 80
             return (
               <span
-                className={`font-mono text-[11px] font-semibold text-center block ${
-                  isMs ? 'text-red-600 font-bold' : 'text-foreground'
+                className={`font-mono tabular-nums text-[11px] font-semibold text-center block ${
+                  isMs ? 'text-red-600 dark:text-red-400 font-bold' : 'text-foreground'
                 }`}
               >
                 {pct}%
@@ -1919,7 +2385,7 @@ export default function CourseGradebookPage() {
               <button
                 type="button"
                 disabled={isActionDisabled}
-                onClick={() => openOverrideModal(info.row.original)}
+                onClick={() => handlersRef.current.openOverrideModal(info.row.original)}
                 className={`p-1 rounded-lg transition-all mx-auto block ${
                   isActionDisabled
                     ? 'opacity-40 cursor-not-allowed text-muted-foreground'
@@ -1953,7 +2419,7 @@ export default function CourseGradebookPage() {
               <span className="font-bold text-foreground text-[11px]">
                 ข้อ {itemIdx + 1}
               </span>
-              <span className="text-[9px] text-muted-foreground truncate max-w-[48px] leading-none">
+              <span className="text-[9px] text-muted-foreground truncate max-w-[48px] leading-snug">
                 {itemName}
               </span>
             </div>
@@ -1986,8 +2452,9 @@ export default function CourseGradebookPage() {
                     : `${itemName}: ${getDesirableLabel(scoreVal)} (${scoreVal})`
                 }
                 onChange={(e) =>
-                  handleSubscoreChange(info.row.original.enrollmentId, 'DESIRABLE', itemIdx, e.target.value)
+                  handlersRef.current.handleSubscoreChange(info.row.original.enrollmentId, 'DESIRABLE', itemIdx, e.target.value)
                 }
+                onPaste={(e) => handlersRef.current.handleGridPaste(e, rIdx, itemIdx)}
                 onKeyDown={(e) => handleKeyDown(e, rIdx, itemIdx)}
                 onFocus={(e) => e.target.select()}
                 className={`w-10 mx-auto block text-center py-1 rounded-lg border font-mono font-bold focus:outline-none focus:ring-2 focus:ring-brand-500 text-xs ${
@@ -2022,7 +2489,7 @@ export default function CourseGradebookPage() {
                   ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
                   : gradeVal === 1
                   ? 'bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
-                  : 'bg-red-50 dark:bg-red-950 text-red-600 border border-red-200'
+                  : 'bg-red-50 dark:bg-red-950 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800'
               }`}
             >
               {label}
@@ -2044,7 +2511,7 @@ export default function CourseGradebookPage() {
               <span className="font-bold text-foreground text-[11px]">
                 ข้อ {itemIdx + 1}
               </span>
-              <span className="text-[9px] text-muted-foreground truncate max-w-[56px] leading-none">
+              <span className="text-[9px] text-muted-foreground truncate max-w-[56px] leading-snug">
                 {itemName}
               </span>
             </div>
@@ -2076,8 +2543,9 @@ export default function CourseGradebookPage() {
                     : `${itemName}: ${getReadingLabel(scoreVal)} (${scoreVal})`
                 }
                 onChange={(e) =>
-                  handleSubscoreChange(info.row.original.enrollmentId, 'READING', itemIdx, e.target.value)
+                  handlersRef.current.handleSubscoreChange(info.row.original.enrollmentId, 'READING', itemIdx, e.target.value)
                 }
+                onPaste={(e) => handlersRef.current.handleGridPaste(e, rIdx, itemIdx)}
                 onKeyDown={(e) => handleKeyDown(e, rIdx, itemIdx)}
                 onFocus={(e) => e.target.select()}
                 className={`w-10 mx-auto block text-center py-1 rounded-lg border font-mono font-bold focus:outline-none focus:ring-2 focus:ring-brand-500 text-xs ${
@@ -2112,7 +2580,7 @@ export default function CourseGradebookPage() {
                   ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
                   : gradeVal === 1
                   ? 'bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
-                  : 'bg-red-50 dark:bg-red-950 text-red-600 border border-red-200'
+                  : 'bg-red-50 dark:bg-red-950 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800'
               }`}
             >
               {label}
@@ -2134,7 +2602,7 @@ export default function CourseGradebookPage() {
               <span className="font-bold text-foreground text-[11px]">
                 ด้านที่ {itemIdx + 1}
               </span>
-              <span className="text-[9px] text-muted-foreground truncate max-w-[56px] leading-none">
+              <span className="text-[9px] text-muted-foreground truncate max-w-[56px] leading-snug">
                 {itemName}
               </span>
             </div>
@@ -2166,8 +2634,9 @@ export default function CourseGradebookPage() {
                     : `${itemName}: ${getCompetencyItemLabel(scoreVal)} (${scoreVal})`
                 }
                 onChange={(e) =>
-                  handleSubscoreChange(info.row.original.enrollmentId, 'COMPETENCY', itemIdx, e.target.value)
+                  handlersRef.current.handleSubscoreChange(info.row.original.enrollmentId, 'COMPETENCY', itemIdx, e.target.value)
                 }
+                onPaste={(e) => handlersRef.current.handleGridPaste(e, rIdx, itemIdx)}
                 onKeyDown={(e) => handleKeyDown(e, rIdx, itemIdx)}
                 onFocus={(e) => e.target.select()}
                 className={`w-10 mx-auto block text-center py-1 rounded-lg border font-mono font-bold focus:outline-none focus:ring-2 focus:ring-brand-500 text-xs ${
@@ -2179,7 +2648,7 @@ export default function CourseGradebookPage() {
                     ? 'bg-background border-border/80 text-emerald-600 dark:text-emerald-400'
                     : scoreVal === 1
                     ? 'bg-background border-border/80 text-amber-600 dark:text-amber-400'
-                    : 'bg-red-50 dark:bg-red-950 text-red-600 border border-red-200'
+                    : 'bg-red-50 dark:bg-red-950 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800'
                 }`}
               />
             )
@@ -2202,7 +2671,7 @@ export default function CourseGradebookPage() {
                   ? 'bg-emerald-50 dark:bg-emerald-950 text-emerald-600 dark:text-emerald-400 border border-emerald-200 dark:border-emerald-800'
                   : gradeVal === 1
                   ? 'bg-amber-50 dark:bg-amber-950 text-amber-600 dark:text-amber-400 border border-amber-200 dark:border-amber-800'
-                  : 'bg-red-50 dark:bg-red-950 text-red-600 border border-red-200'
+                  : 'bg-red-50 dark:bg-red-950 text-red-600 dark:text-red-400 border border-red-200 dark:border-red-800'
               }`}
             >
               {label}
@@ -2213,9 +2682,10 @@ export default function CourseGradebookPage() {
     }
 
     return baseCols
-  }, [activeMode, scoreColumns, filteredStudents.length, selectedRoomTab, isCurrentRoomEditable, course?.attendanceMaxPeriod1, course?.attendanceMaxPeriod2])
+  }, [activeMode, scoreColumns, selectedRoomTab, isCurrentRoomEditable, course?.attendanceMaxPeriod1, course?.attendanceMaxPeriod2, currentRoomTeacherName, isPeriodLocked, isRoundLocked])
 
   // TanStack Table Instance
+  // eslint-disable-next-line react-hooks/incompatible-library -- TanStack Table v8 API
   const table = useReactTable({
     data: filteredStudents,
     columns,
@@ -2228,11 +2698,12 @@ export default function CourseGradebookPage() {
   }, [scoreColumns])
 
   return (
-    <DashboardShell
+    <RoleGuard>
+      <DashboardShell
       title={course ? `${course.courseCode} - ${course.courseName}` : 'สมุดบันทึกคะแนน'}
       description={
         course
-          ? `${course.department} • ${course.credits} หน่วยกิต (${course.totalHours} คาบ) • รวม ${students.length} คน`
+          ? `${course.department} • ${course.credits} หน่วยกิต (${course.totalHours} คาบ) • รวม ${activeStudents.length} คน${inactiveStudents.length > 0 ? ` (+${inactiveStudents.length} ย้าย/พ้นสภาพ)` : ''}`
           : 'ตารางบันทึกคะแนนรายวิชา'
       }
       badge={course ? course.courseCode : 'Gradebook'}
@@ -2261,15 +2732,27 @@ export default function CourseGradebookPage() {
             )}
           </div>
 
-          {/* Course Info & Description Button (for ปพ.5) */}
+          {/* Sync New Students & SGS Seat Numbers Button */}
+          <button
+            type="button"
+            onClick={handleSyncCourseStudents}
+            disabled={isSyncingStudents}
+            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0 disabled:opacity-50"
+            title="ดึงรายชื่อนักเรียนใหม่และอัปเดตเลขที่ตามเกณฑ์ SGS"
+          >
+            <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400 ${isSyncingStudents ? 'animate-spin' : ''}`} />
+            <span className="hidden xl:inline">ซิงค์รายชื่อ</span>
+          </button>
+
+          {/* Course Info & PP5 Attachments Button */}
           <button
             type="button"
             onClick={handleOpenCourseInfo}
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title="ข้อมูลรายวิชา คำอธิบายรายวิชา และผลการเรียนรู้สำหรับ ปพ.5"
+            title="จัดการข้อมูลรายวิชา คำอธิบายรายวิชา และเอกสารแนบ ปพ.5 (เวลาเรียน/SGS)"
           >
             <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-            <span className="hidden lg:inline">คำอธิบายวิชา</span>
+            <span className="hidden lg:inline">เอกสารแนบ ปพ.5</span>
           </button>
 
           {/* Print PP5 Report Button */}
@@ -2545,9 +3028,9 @@ export default function CourseGradebookPage() {
                   onChange={(e) => setSelectedRoomTab(e.target.value)}
                   className="appearance-none pl-3 pr-8 py-1.5 text-xs font-bold rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 cursor-pointer shadow-xs min-w-44"
                 >
-                  <option value="ALL">★ รวมทุกห้อง ({students.length} คน) [ภาพรวม]</option>
+                  <option value="ALL">★ รวมทุกห้อง ({activeStudents.length} คน) [ภาพรวม]</option>
                   {sortRooms(rooms).map((room) => {
-                    const countInRoom = students.filter((s) => s.roomId === room).length
+                    const countInRoom = roomCountsMap.get(room) ?? 0
                     const isMyRoom = myAssignedRooms.includes(room)
                     const roomTeacher = courseTeachers.find((t) => parseAssignedRooms(t.assignedRooms).includes(room))
                     const label = hasMultipleTeachers
@@ -2624,12 +3107,16 @@ export default function CourseGradebookPage() {
                   <ClipboardCopy className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
                   <span>คัดลอกสำหรับ AutoSGS หลังกลางภาค+ปลายภาค</span>
                 </button>
-                <span
-                  className="text-[11px] text-muted-foreground px-2 py-1 rounded-lg bg-muted border border-border/50 select-none"
-                  title="รองรับ AutoSGS v1.1.3 ขึ้นไป: คงข้อมูลนักเรียนครบทุกคนในห้อง แม้ยังกรอกคะแนนไม่ถึงคนสุดท้าย"
+                <a
+                  href={AUTOSGS_WEB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 transition-all"
+                  title="เปิดหน้า AutoSGS Web (Bookmarklet / Extension ไม่ต้องโหลด .exe)"
                 >
-                  AutoSGS v1.1.3+
-                </span>
+                  <span>⚡ AutoSGS Web</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
             )}
 
@@ -2679,6 +3166,16 @@ export default function CourseGradebookPage() {
                   <ClipboardCopy className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
                   <span>คัดลอก AutoSGS (8 ช่อง)</span>
                 </button>
+                <a
+                  href={AUTOSGS_WEB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 transition-all"
+                  title="เปิดหน้า AutoSGS Web (Bookmarklet / Extension ไม่ต้องโหลด .exe)"
+                >
+                  <span>⚡ AutoSGS Web</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
             )}
 
@@ -2728,6 +3225,16 @@ export default function CourseGradebookPage() {
                   <ClipboardCopy className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
                   <span>คัดลอก AutoSGS (5 ช่อง)</span>
                 </button>
+                <a
+                  href={AUTOSGS_WEB_URL}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 transition-all"
+                  title="เปิดหน้า AutoSGS Web (Bookmarklet / Extension ไม่ต้องโหลด .exe)"
+                >
+                  <span>⚡ AutoSGS Web</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
               </div>
             )}
 
@@ -2875,7 +3382,8 @@ export default function CourseGradebookPage() {
             <span>
               ⌨️ กด <kbd className="font-mono bg-card px-1 py-0.5 rounded border border-border">Enter</kbd> หรือ{' '}
               <kbd className="font-mono bg-card px-1 py-0.5 rounded border border-border">↓</kbd> เลื่อนลง,{' '}
-              <kbd className="font-mono bg-card px-1 py-0.5 rounded border border-border">Tab</kbd> เลื่อนขวา
+              <kbd className="font-mono bg-card px-1 py-0.5 rounded border border-border">Tab</kbd> เลื่อนขวา • วางจาก Excel กด{' '}
+              <kbd className="font-mono bg-card px-1 py-0.5 rounded border border-border">Ctrl+V</kbd>
               {activeMode === 'SCORES' && ' • ขาดสอบพิมพ์ ข'}
             </span>
           </div>
@@ -2969,6 +3477,78 @@ export default function CourseGradebookPage() {
             </table>
           </div>
         </div>
+
+        {/* Collapsible Read-Only Drawer for Transferred / Resigned / Suspended Students */}
+        {filteredInactiveStudents.length > 0 && (
+          <div className="bg-card border border-border rounded-2xl shadow-xs overflow-hidden">
+            <button
+              type="button"
+              onClick={() => setShowInactiveDrawer((prev) => !prev)}
+              className="w-full px-4 py-3 flex items-center justify-between gap-3 text-left hover:bg-muted/40 transition-colors cursor-pointer"
+            >
+              <div className="flex items-center gap-2.5 min-w-0">
+                <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 shrink-0">
+                  นักเรียนย้ายออก / พ้นสภาพ ({filteredInactiveStudents.length} คน)
+                </span>
+                <span className="text-xs text-muted-foreground truncate">
+                  ซ่อนจากตารางกรอกคะแนน, ปพ.5 และ AutoSGS โดยอัตโนมัติ (คลิกเพื่อดูประวัติคะแนนเดิม)
+                </span>
+              </div>
+              <ChevronDown
+                className={`w-4 h-4 text-muted-foreground shrink-0 transition-transform ${
+                  showInactiveDrawer ? 'rotate-180' : ''
+                }`}
+              />
+            </button>
+
+            {showInactiveDrawer && (
+              <div className="border-t border-border overflow-x-auto">
+                <table className="w-full text-xs text-left">
+                  <thead className="bg-muted/30 text-muted-foreground text-[11px] border-b border-border">
+                    <tr>
+                      <th className="px-3 py-2 font-semibold w-16 text-center">ห้อง</th>
+                      <th className="px-3 py-2 font-semibold w-24">รหัสนักเรียน</th>
+                      <th className="px-3 py-2 font-semibold">ชื่อ - นามสกุล</th>
+                      <th className="px-3 py-2 font-semibold w-32 text-center">สถานะ</th>
+                      <th className="px-3 py-2 font-semibold w-24 text-center">คะแนนเดิม</th>
+                      <th className="px-3 py-2 font-semibold w-20 text-center">เกรดเดิม</th>
+                      <th className="px-3 py-2 font-semibold w-24 text-center">เวลาเรียน</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-border/60">
+                    {filteredInactiveStudents.map((s) => {
+                      const statusKey = s.status && s.status !== 'ENROLLED' ? s.status : s.studentStatus
+                      const statusLabel = getInactiveStatusLabel(statusKey)
+                      return (
+                        <tr key={s.enrollmentId} className="bg-muted/15 text-muted-foreground">
+                          <td className="px-3 py-2 text-center font-mono">ม.{s.roomId}</td>
+                          <td className="px-3 py-2 font-mono">{s.studentCode}</td>
+                          <td className="px-3 py-2 line-through">
+                            {s.prefix}{s.firstName} {s.lastName}
+                          </td>
+                          <td className="px-3 py-2 text-center">
+                            <span className="inline-flex items-center px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20">
+                              {statusLabel}
+                            </span>
+                          </td>
+                          <td className="px-3 py-2 text-center font-mono">
+                            {(s.evaluation?.totalScore ?? 0).toFixed(1)}
+                          </td>
+                          <td className="px-3 py-2 text-center font-mono font-bold">
+                            {s.evaluation?.specialGrade || s.evaluation?.grade || '-'}
+                          </td>
+                          <td className="px-3 py-2 text-center font-mono">
+                            {(s.evaluation?.attendancePercentage ?? 0).toFixed(0)}%
+                          </td>
+                        </tr>
+                      )
+                    })}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </div>
 
       {/* Column Management Modal (Prompt requirement 2: Redesigned 4-Period Cards Layout) */}
@@ -3849,497 +4429,35 @@ export default function CourseGradebookPage() {
       )}
 
       {/* AutoSGS Room Selector Modal (Room Guard) */}
-      {isAutoSGSRoomModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-card border border-border w-full max-w-lg rounded-2xl p-5 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-brand-50 dark:bg-brand-950 flex items-center justify-center text-brand-600 dark:text-brand-400">
-                  <ClipboardCopy className="w-4 h-4 shrink-0" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base text-foreground leading-tight">
-                    เลือกห้องเรียนสำหรับ AutoSGS
-                  </h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    {pendingAutoSGSMode === 'SCORES_MIDTERM'
-                      ? 'โหมด: คะแนนก่อนกลางภาค + กลางภาค'
-                      : pendingAutoSGSMode === 'SCORES_FINAL'
-                      ? 'โหมด: คะแนนหลังกลางภาค + ปลายภาค'
-                      : pendingAutoSGSMode === 'DESIRABLE'
-                      ? 'โหมด: คุณลักษณะอันพึงประสงค์ (8 ช่อง)'
-                      : 'โหมด: การอ่าน คิดวิเคราะห์ และเขียน (5 ช่อง)'}
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAutoSGSRoomModalOpen(false)
-                  setPendingAutoSGSMode(null)
-                }}
-                className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-              >
-                <X className="w-5 h-5 shrink-0" />
-              </button>
-            </div>
+      <AutoSgsRoomModal
+        isOpen={isAutoSGSRoomModalOpen}
+        pendingAutoSGSMode={pendingAutoSGSMode}
+        totalStudents={activeStudents.length}
+        rooms={rooms}
+        roomCountsMap={roomCountsMap}
+        onSelectRoom={handleSelectRoomForAutoSGS}
+        onExportAllRooms={handleExportAllRoomsForAutoSGS}
+        onClose={() => {
+          setIsAutoSGSRoomModalOpen(false)
+          setPendingAutoSGSMode(null)
+        }}
+      />
 
-            {/* Warning / Guidance notice */}
-            <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
-              <div className="font-bold flex items-center gap-1.5">
-                <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-                <span>คำเตือน: ระบบ SGS บันทึกผลการเรียนทีละห้องเรียน</span>
-              </div>
-              <p className="leading-relaxed">
-                เนื่องจากท่านกำลังเลือกแท็บ <strong>&quot;รวมทุกห้อง (ALL)&quot;</strong> การคัดลอกนักเรียนทั้งหมด ({students.length} คน) จะทำให้คะแนนพิมพ์ล้นออกนอกตารางในเว็บ SGS กรุณาเลือกห้องเรียนที่ท่านเปิดอยู่ใน SGS:
-              </p>
-            </div>
-
-            {/* Room selection buttons */}
-            <div className="space-y-2">
-              <label className="font-semibold text-xs text-foreground block">
-                คลิกเลือกห้องเรียนเพื่อคัดลอกลง Clipboard ทันที:
-              </label>
-              <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto p-1">
-                {rooms.map((roomId) => {
-                  const roomStudentCount = students.filter((s) => s.roomId === roomId).length
-                  return (
-                    <button
-                      key={roomId}
-                      type="button"
-                      onClick={() => handleSelectRoomForAutoSGS(roomId)}
-                      className="flex flex-col items-center justify-center p-3 rounded-xl border border-border bg-card hover:border-brand-500 hover:bg-brand-50/50 dark:hover:bg-brand-950/40 transition-all cursor-pointer text-center group"
-                    >
-                      <span className="font-bold text-sm text-foreground group-hover:text-brand-600 dark:group-hover:text-brand-400">
-                        ห้อง {roomId}
-                      </span>
-                      <span className="text-[10px] text-muted-foreground">
-                        {roomStudentCount} คน
-                      </span>
-                    </button>
-                  )
-                })}
-              </div>
-            </div>
-
-            {/* Fallback bulk copy option */}
-            <div className="pt-2 border-t border-border flex items-center justify-between gap-2">
-              <button
-                type="button"
-                onClick={handleExportAllRoomsForAutoSGS}
-                className="text-[11px] text-muted-foreground hover:text-foreground underline decoration-dotted transition-colors cursor-pointer"
-                title="คัดลอกนักเรียนครบทุกคนเพื่อสำรองข้อมูลภายนอก"
-              >
-                ยืนยันคัดลอกรวมทุกห้อง ({students.length} คน)
-              </button>
-              <button
-                type="button"
-                onClick={() => {
-                  setIsAutoSGSRoomModalOpen(false)
-                  setPendingAutoSGSMode(null)
-                }}
-                className="px-3.5 py-1.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
-              >
-                ปิดหน้าต่าง
-              </button>
-            </div>
-          </div>
-        </div>
+      {/* Course Info & PP5 Attachments Modal */}
+      {isCourseInfoModalOpen && course && (
+        <CourseAttachmentModal
+          isOpen={isCourseInfoModalOpen}
+          onClose={() => setIsCourseInfoModalOpen(false)}
+          courseId={courseId}
+          course={course}
+          rooms={rooms}
+          initialTab="info"
+          initialRoom="ALL"
+          showCourseInfoForm={true}
+          onUpdated={loadGradebook}
+        />
       )}
-
-      {/* Course Info & Description Modal (for ปพ.5) */}
-      {isCourseInfoModalOpen && (
-        <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 animate-in fade-in duration-200">
-          <div className="bg-card border border-border w-full max-w-2xl max-h-[90vh] overflow-y-auto rounded-2xl p-5 sm:p-6 shadow-2xl space-y-4">
-            <div className="flex items-center justify-between border-b border-border pb-3">
-              <div className="flex items-center gap-2.5">
-                <div className="w-8 h-8 rounded-xl bg-brand-50 dark:bg-brand-950 flex items-center justify-center text-brand-600 dark:text-brand-400">
-                  <BookOpen className="w-4 h-4 shrink-0" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base text-foreground leading-tight">
-                    ข้อมูลรายวิชาและคำอธิบายรายวิชา (ปพ.5)
-                  </h3>
-                  <p className="text-[11px] text-muted-foreground">
-                    บันทึกข้อมูลหลักสูตร คำอธิบายรายวิชา และโครงสร้างหน่วยการเรียนรู้สำหรับจัดพิมพ์เล่ม ปพ.5
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsCourseInfoModalOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-              >
-                <X className="w-5 h-5 shrink-0" />
-              </button>
-            </div>
-
-            <form onSubmit={handleSaveCourseInfo} className="space-y-4 text-xs">
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                <div className="space-y-1">
-                  <label className="font-semibold text-foreground block">
-                    รหัสวิชา: <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={infoCourseCode}
-                    onChange={(e) => setInfoCourseCode(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-foreground block">
-                    ชื่อวิชา: <span className="text-red-500">*</span>
-                  </label>
-                  <input
-                    type="text"
-                    value={infoCourseName}
-                    onChange={(e) => setInfoCourseName(e.target.value)}
-                    required
-                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-foreground block">
-                    กลุ่มสาระการเรียนรู้:
-                  </label>
-                  <input
-                    type="text"
-                    value={infoDepartment}
-                    onChange={(e) => setInfoDepartment(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-foreground block">
-                    ประเภทวิชา:
-                  </label>
-                  <select
-                    value={infoCourseType}
-                    onChange={(e) => setInfoCourseType(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-                  >
-                    <option value="BASIC">รายวิชาพื้นฐาน (BASIC)</option>
-                    <option value="ADDITIONAL">รายวิชาเพิ่มเติม (ADDITIONAL)</option>
-                  </select>
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-foreground block">
-                    จำนวนหน่วยกิต:
-                  </label>
-                  <input
-                    type="number"
-                    step="0.5"
-                    min="0.5"
-                    max="10"
-                    value={infoCredits}
-                    onChange={(e) => setInfoCredits(parseFloat(e.target.value) || 0)}
-                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 font-mono"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <label className="font-semibold text-foreground block">
-                    จำนวนคาบเรียนทั้งหมด (ชม.):
-                  </label>
-                  <input
-                    type="number"
-                    min="1"
-                    max="200"
-                    value={infoTotalHours}
-                    onChange={(e) => setInfoTotalHours(parseInt(e.target.value, 10) || 0)}
-                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 font-mono"
-                  />
-                </div>
-              </div>
-
-              {/* Course Description */}
-              <div className="space-y-2 pt-2 border-t border-border">
-                <div className="flex items-center justify-between">
-                  <label className="font-bold text-foreground block">
-                    คำอธิบายรายวิชา (Course Description):
-                  </label>
-                  <span className="text-[10px] text-muted-foreground">
-                    * พิมพ์ลงในเล่ม ปพ.5 องค์ประกอบที่ 2
-                  </span>
-                </div>
-
-                {/* File Attachment Status for Description */}
-                {(() => {
-                  const descFiles = parseAttachmentFiles(
-                    course?.descriptionFiles,
-                    course?.descriptionFilePath,
-                    course?.descriptionFileType
-                  )
-                  return descFiles.length > 0 ? (
-                    <div className="space-y-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
-                          <FileText className="w-4 h-4" />
-                          เอกสารแนบ ({descFiles[0].type === 'pdf' ? 'ไฟล์ PDF (แสดงทุกหน้าอัตโนมัติ)' : `รูปภาพ ${descFiles.length} รูป (1 รูป = 1 หน้า)`})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAttachment('description')}
-                          className="text-[11px] text-red-500 hover:text-red-700 font-semibold cursor-pointer"
-                        >
-                          ลบทั้งหมด
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                        {descFiles.map((item, idx) => (
-                          <div
-                            key={idx}
-                            className="relative border border-border rounded-lg p-1.5 bg-card flex flex-col justify-between text-xs shadow-2xs"
-                          >
-                            {item.type === 'image' ? (
-                              <div className="w-full h-16 mb-1 rounded overflow-hidden bg-muted flex items-center justify-center">
-                                <img src={item.url} alt={`หน้า ${idx + 1}`} className="w-full h-full object-cover" />
-                              </div>
-                            ) : (
-                              <div className="w-full h-16 mb-1 rounded bg-slate-100 dark:bg-slate-800 flex flex-col items-center justify-center text-slate-600 dark:text-slate-300">
-                                <FileText className="w-6 h-6 mb-0.5 text-red-500" />
-                                <span className="text-[10px] font-semibold">PDF เอกสาร</span>
-                              </div>
-                            )}
-                            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-border/50">
-                              <span className="truncate max-w-[80px] text-muted-foreground">
-                                {item.name || `หน้า ${idx + 1}`}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <a
-                                  href={item.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-brand-600 hover:underline"
-                                  title="ดูตัวอย่าง"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteAttachment('description', idx)}
-                                  className="text-red-500 hover:text-red-700 font-bold ml-1 cursor-pointer"
-                                  title="ลบเฉพาะไฟล์นี้"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {descFiles[0]?.type === 'image' && (
-                        <div className="pt-1 flex items-center gap-2">
-                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-emerald-500/50 hover:bg-emerald-500/10 cursor-pointer text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>{isUploadingDescription ? 'กำลังอัปโหลด...' : '+ แนบรูปภาพเพิ่มเติม'}</span>
-                            <input
-                              type="file"
-                              multiple
-                              accept="image/*"
-                              className="hidden"
-                              disabled={isUploadingDescription}
-                              onChange={(e) => {
-                                if (e.target.files && e.target.files.length > 0) {
-                                  handleUploadAttachment('description', e.target.files)
-                                }
-                              }}
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 text-xs">
-                      <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-border hover:bg-muted cursor-pointer text-muted-foreground hover:text-foreground">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isUploadingDescription ? 'กำลังอัปโหลด...' : 'แนบไฟล์ PDF หรือรูปภาพ'}</span>
-                        <input
-                          type="file"
-                          multiple
-                          accept=".pdf,image/*"
-                          className="hidden"
-                          disabled={isUploadingDescription}
-                          onChange={(e) => {
-                            if (e.target.files && e.target.files.length > 0) {
-                              handleUploadAttachment('description', e.target.files)
-                            }
-                          }}
-                        />
-                      </label>
-                      <span className="text-[10px] text-muted-foreground italic">
-                        (ไฟล์ PDF แสดงทุกหน้าอัตโนมัติในเล่ม หรือเลือกรูปภาพหลายรูป 1 รูป = 1 หน้า)
-                      </span>
-                    </div>
-                  )
-                })()}
-
-                <textarea
-                  rows={4}
-                  value={infoDescription}
-                  onChange={(e) => setInfoDescription(e.target.value)}
-                  placeholder="ศึกษาและปฏิบัติเกี่ยวกับ... โดยใช้กระบวนการทางวิทยาศาสตร์/การคิดวิเคราะห์ เพื่อให้เกิดความรู้ความเข้าใจ ทักษะ และเจตคติที่ดี..."
-                  className="w-full p-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 resize-y leading-relaxed text-xs"
-                />
-              </div>
-
-              {/* Learning Outcomes / Unit Structure */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <label className="font-bold text-foreground block">
-                    ผลการเรียนรู้ / ตัวชี้วัด / โครงสร้างหน่วยการเรียนรู้:
-                  </label>
-                  <span className="text-[10px] text-muted-foreground">
-                    * พิมพ์ลงในเล่ม ปพ.5 องค์ประกอบที่ 3
-                  </span>
-                </div>
-
-                {/* File Attachment Status for Structure */}
-                {(() => {
-                  const structFiles = parseAttachmentFiles(
-                    course?.structureFiles,
-                    course?.structureFilePath,
-                    course?.structureFileType
-                  )
-                  return structFiles.length > 0 ? (
-                    <div className="space-y-2 p-3 rounded-xl border border-emerald-500/30 bg-emerald-500/5">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-bold text-emerald-700 dark:text-emerald-300 flex items-center gap-1.5">
-                          <FileText className="w-4 h-4" />
-                          เอกสารแนบ ({structFiles[0].type === 'pdf' ? 'ไฟล์ PDF (แสดงทุกหน้าอัตโนมัติ)' : `รูปภาพ ${structFiles.length} รูป (1 รูป = 1 หน้า)`})
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() => handleDeleteAttachment('structure')}
-                          className="text-[11px] text-red-500 hover:text-red-700 font-semibold cursor-pointer"
-                        >
-                          ลบทั้งหมด
-                        </button>
-                      </div>
-
-                      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-1">
-                        {structFiles.map((item, idx) => (
-                          <div
-                            key={idx}
-                            className="relative border border-border rounded-lg p-1.5 bg-card flex flex-col justify-between text-xs shadow-2xs"
-                          >
-                            {item.type === 'image' ? (
-                              <div className="w-full h-16 mb-1 rounded overflow-hidden bg-muted flex items-center justify-center">
-                                <img src={item.url} alt={`หน้า ${idx + 1}`} className="w-full h-full object-cover" />
-                              </div>
-                            ) : (
-                              <div className="w-full h-16 mb-1 rounded bg-slate-100 dark:bg-slate-800 flex flex-col items-center justify-center text-slate-600 dark:text-slate-300">
-                                <FileText className="w-6 h-6 mb-0.5 text-red-500" />
-                                <span className="text-[10px] font-semibold">PDF เอกสาร</span>
-                              </div>
-                            )}
-                            <div className="flex items-center justify-between text-[10px] pt-1 border-t border-border/50">
-                              <span className="truncate max-w-[80px] text-muted-foreground">
-                                {item.name || `หน้า ${idx + 1}`}
-                              </span>
-                              <div className="flex items-center gap-1">
-                                <a
-                                  href={item.url}
-                                  target="_blank"
-                                  rel="noreferrer"
-                                  className="text-brand-600 hover:underline"
-                                  title="ดูตัวอย่าง"
-                                >
-                                  <ExternalLink className="w-3 h-3" />
-                                </a>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteAttachment('structure', idx)}
-                                  className="text-red-500 hover:text-red-700 font-bold ml-1 cursor-pointer"
-                                  title="ลบเฉพาะไฟล์นี้"
-                                >
-                                  ✕
-                                </button>
-                              </div>
-                            </div>
-                          </div>
-                        ))}
-                      </div>
-
-                      {structFiles[0]?.type === 'image' && (
-                        <div className="pt-1 flex items-center gap-2">
-                          <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-emerald-500/50 hover:bg-emerald-500/10 cursor-pointer text-xs font-semibold text-emerald-700 dark:text-emerald-300">
-                            <Upload className="w-3.5 h-3.5" />
-                            <span>{isUploadingStructure ? 'กำลังอัปโหลด...' : '+ แนบรูปภาพเพิ่มเติม'}</span>
-                            <input
-                              type="file"
-                              multiple
-                              accept="image/*"
-                              className="hidden"
-                              disabled={isUploadingStructure}
-                              onChange={(e) => {
-                                if (e.target.files && e.target.files.length > 0) {
-                                  handleUploadAttachment('structure', e.target.files)
-                                }
-                              }}
-                            />
-                          </label>
-                        </div>
-                      )}
-                    </div>
-                  ) : (
-                    <div className="flex items-center gap-2 text-xs">
-                      <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-dashed border-border hover:bg-muted cursor-pointer text-muted-foreground hover:text-foreground">
-                        <Upload className="w-3.5 h-3.5" />
-                        <span>{isUploadingStructure ? 'กำลังอัปโหลด...' : 'แนบไฟล์ PDF หรือรูปภาพ'}</span>
-                        <input
-                          type="file"
-                          multiple
-                          accept=".pdf,image/*"
-                          className="hidden"
-                          disabled={isUploadingStructure}
-                          onChange={(e) => {
-                            if (e.target.files && e.target.files.length > 0) {
-                              handleUploadAttachment('structure', e.target.files)
-                            }
-                          }}
-                        />
-                      </label>
-                      <span className="text-[10px] text-muted-foreground italic">
-                        (ไฟล์ PDF แสดงทุกหน้าอัตโนมัติในเล่ม หรือเลือกรูปภาพหลายรูป 1 รูป = 1 หน้า)
-                      </span>
-                    </div>
-                  )
-                })()}
-
-                <textarea
-                  rows={3}
-                  value={infoStructureData}
-                  onChange={(e) => setInfoStructureData(e.target.value)}
-                  placeholder="หน่วยที่ 1: การสืบค้นข้อมูล (10 คะแนน, 8 คาบ)&#10;หน่วยที่ 2: การวิเคราะห์ข้อมูล (20 คะแนน, 12 คาบ)..."
-                  className="w-full p-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 resize-y leading-relaxed text-xs"
-                />
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
-                <button
-                  type="button"
-                  onClick={() => setIsCourseInfoModalOpen(false)}
-                  className="px-3.5 py-2 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
-                >
-                  ยกเลิก
-                </button>
-                <button
-                  type="submit"
-                  disabled={isSavingCourseInfo}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-bold shadow-xs shadow-brand-500/20 transition-all cursor-pointer disabled:opacity-50"
-                >
-                  <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isSavingCourseInfo ? 'กำลังบันทึก...' : 'บันทึกข้อมูลรายวิชา'}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
-    </DashboardShell>
+      </DashboardShell>
+    </RoleGuard>
   )
 }

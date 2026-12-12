@@ -3,10 +3,12 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { fetchApi } from '@/lib/api'
+import { DEPARTMENTS } from '@/lib/constants'
 import { RoleGuard } from '@/components/role-guard'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
+import { normalizeDeptHeadCourse, toSafeArray } from '@/lib/academic-utils'
 import { useSession } from '@/lib/auth-client'
 import {
   ShieldCheck,
@@ -16,7 +18,6 @@ import {
   AlertCircle,
   Clock,
   BookOpen,
-  Users,
   Eye,
   CheckSquare,
   Sparkles,
@@ -24,7 +25,6 @@ import {
   Building,
   Calendar,
   X,
-  MessageSquare,
   AlertTriangle,
   RotateCcw,
   Bell,
@@ -75,18 +75,6 @@ interface DeptHeadCourseSummary {
   verifications: VerificationRound[]
 }
 
-const DEPARTMENTS = [
-  'กลุ่มสาระการเรียนรู้ภาษาไทย',
-  'กลุ่มสาระการเรียนรู้คณิตศาสตร์',
-  'กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี',
-  'กลุ่มสาระการเรียนรู้สังคมศึกษา ศาสนา และวัฒนธรรม',
-  'กลุ่มสาระการเรียนรู้สุขศึกษาและพลศึกษา',
-  'กลุ่มสาระการเรียนรู้ศิลปะ',
-  'กลุ่มสาระการเรียนรู้การงานอาชีพ',
-  'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ',
-  'กิจกรรมพัฒนาผู้เรียน'
-]
-
 const ROUND_NAMES: Record<number, string> = {
   1: 'ระยะที่ 1 (ก่อนกลางภาค)',
   2: 'ระยะที่ 2 (กลางภาค)',
@@ -97,6 +85,8 @@ export default function DeptHeadDashboardPage() {
   const { data: session } = useSession()
   const user = session?.user as { role?: string; department?: string; name?: string } | undefined
   const userRole = (user?.role || '').toUpperCase()
+  const isAdminOrAbove = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
+  const canAccessDeptHead = isAdminOrAbove || userRole === 'DEPT_HEAD'
   const userDept = user?.department || ''
 
   const [terms, setTerms] = React.useState<AcademicTerm[]>([])
@@ -121,26 +111,27 @@ export default function DeptHeadDashboardPage() {
   const [isSubmittingReview, setIsSubmittingReview] = React.useState(false)
 
   // Set default department
-  React.useEffect(() => {
+  const [prevUserDept, setPrevUserDept] = React.useState(userDept)
+  if (prevUserDept !== userDept) {
+    setPrevUserDept(userDept)
     if (userDept) {
       setSelectedDept(userDept)
     } else if (DEPARTMENTS.length > 0) {
       setSelectedDept(DEPARTMENTS[0])
     }
-  }, [userDept])
+  }
 
   // Load Terms
   const loadTerms = React.useCallback(async () => {
     try {
       const data = await fetchApi<{ terms: AcademicTerm[] }>('/api/terms')
-      if (data && data.terms) {
-        setTerms(data.terms)
-        const active = data.terms.find((t) => t.isActive)
-        if (active) {
-          setSelectedTermId(active.id)
-        } else if (data.terms.length > 0) {
-          setSelectedTermId(data.terms[0].id)
-        }
+      const termList = toSafeArray(data?.terms)
+      setTerms(termList)
+      const active = termList.find((t) => t.isActive)
+      if (active) {
+        setSelectedTermId(active.id)
+      } else if (termList.length > 0) {
+        setSelectedTermId(termList[0].id)
       }
     } catch {
       toast.error('ไม่สามารถโหลดข้อมูลภาคเรียนได้')
@@ -148,8 +139,9 @@ export default function DeptHeadDashboardPage() {
   }, [])
 
   // Load Courses for Dept Head
-  const loadCourses = React.useCallback(async () => {
-    if (!selectedDept && userRole !== 'ADMIN') return
+  const loadCourses = React.useCallback(async (signal?: AbortSignal) => {
+    if (!canAccessDeptHead) return
+    if (!selectedDept && !isAdminOrAbove) return
     setIsLoading(true)
     try {
       const queryParams = new URLSearchParams()
@@ -157,27 +149,43 @@ export default function DeptHeadDashboardPage() {
       if (selectedDept) queryParams.append('department', selectedDept)
 
       const res = await fetchApi<{ department: string; total: number; courses: DeptHeadCourseSummary[] }>(
-        `/api/dept-head/courses?${queryParams.toString()}`
+        `/api/dept-head/courses?${queryParams.toString()}`,
+        { signal }
       )
-      setCourses(res.courses || [])
+      setCourses(
+        toSafeArray(res?.courses).map((c) => normalizeDeptHeadCourse(c) as DeptHeadCourseSummary)
+      )
     } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
       const errMsg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการโหลดข้อมูล'
       toast.error(errMsg)
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (!signal?.aborted) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
-  }, [selectedTermId, selectedDept, userRole])
+  }, [selectedTermId, selectedDept, isAdminOrAbove, canAccessDeptHead])
 
   React.useEffect(() => {
-    loadTerms()
-  }, [loadTerms])
+    if (!canAccessDeptHead) return
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadTerms()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [canAccessDeptHead, loadTerms])
 
   React.useEffect(() => {
-    if (selectedTermId) {
-      loadCourses()
-    }
-  }, [selectedTermId, selectedDept, loadCourses])
+    if (!canAccessDeptHead || !selectedTermId) return
+    const controller = new AbortController()
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) void loadCourses(controller.signal)
+    })
+    return () => controller.abort()
+  }, [canAccessDeptHead, selectedTermId, selectedDept, loadCourses])
 
   const handleRefresh = () => {
     setIsRefreshing(true)
@@ -187,35 +195,38 @@ export default function DeptHeadDashboardPage() {
   // Filtered Courses
   const filteredCourses = React.useMemo(() => {
     return courses.filter((item) => {
-      const codeMatch = item.course.courseCode.toLowerCase().includes(searchQuery.toLowerCase())
-      const nameMatch = item.course.courseName.toLowerCase().includes(searchQuery.toLowerCase())
-      const teacherMatch = item.primaryTeacher.toLowerCase().includes(searchQuery.toLowerCase())
+      const q = searchQuery.toLowerCase()
+      const codeMatch = (item.course?.courseCode || '').toLowerCase().includes(q)
+      const nameMatch = (item.course?.courseName || '').toLowerCase().includes(q)
+      const teacherMatch = (item.primaryTeacher || '').toLowerCase().includes(q)
       const searchOk = !searchQuery || codeMatch || nameMatch || teacherMatch
 
       if (!searchOk) return false
 
       if (statusFilter === 'ALL') return true
 
+      const verifications = toSafeArray(item.verifications)
+
       if (statusFilter === 'UNLOCK_REQUEST') {
-        return item.verifications.some((v) => v.unlockRequested)
+        return verifications.some((v) => v.unlockRequested)
       }
 
       // Filter by round status
       if (statusFilter === 'WAITING_REVIEW') {
         // Any round is teacher submitted and dept head still PENDING
-        return item.verifications.some((v) => v.teacherSubmitted && v.deptHeadStatus === 'PENDING')
+        return verifications.some((v) => v.teacherSubmitted && v.deptHeadStatus === 'PENDING')
       }
       if (statusFilter === 'APPROVED') {
         // All submitted rounds are approved
-        return item.verifications.some((v) => v.deptHeadStatus === 'APPROVED')
+        return verifications.some((v) => v.deptHeadStatus === 'APPROVED')
       }
       if (statusFilter === 'REVISE') {
         // Any round is REVISE
-        return item.verifications.some((v) => v.deptHeadStatus === 'REVISE')
+        return verifications.some((v) => v.deptHeadStatus === 'REVISE')
       }
       if (statusFilter === 'NOT_SUBMITTED') {
         // Round 1 not even submitted
-        const r1 = item.verifications.find((v) => v.round === 1)
+        const r1 = verifications.find((v) => v.round === 1)
         return !r1 || !r1.teacherSubmitted
       }
 
@@ -230,9 +241,12 @@ export default function DeptHeadDashboardPage() {
   }, [filteredCourses, currentPage, pageSize])
 
   // Reset page when search or filter changes
-  React.useEffect(() => {
+  const filterKey = `${searchQuery}|${statusFilter}|${pageSize}|${selectedDept}|${selectedTermId}`
+  const [prevFilterKey, setPrevFilterKey] = React.useState(filterKey)
+  if (prevFilterKey !== filterKey) {
+    setPrevFilterKey(filterKey)
     setCurrentPage(1)
-  }, [searchQuery, statusFilter, pageSize, selectedDept, selectedTermId])
+  }
 
   // Statistics
   const stats = React.useMemo(() => {
@@ -252,7 +266,7 @@ export default function DeptHeadDashboardPage() {
     let unlockRequestedCount = 0
 
     courses.forEach((c) => {
-      c.verifications.forEach((v) => {
+      toSafeArray(c.verifications).forEach((v) => {
         if (v.unlockRequested) unlockRequestedCount++
         if (v.round === 1) {
           if (v.teacherSubmitted && v.deptHeadStatus === 'PENDING') waitingRound1++
@@ -294,7 +308,7 @@ export default function DeptHeadDashboardPage() {
     setSelectedRound(defaultRound)
 
     // Pre-fill existing review data if any
-    const existingVer = courseItem.verifications.find((v) => v.round === defaultRound)
+    const existingVer = toSafeArray(courseItem.verifications).find((v) => v.round === defaultRound)
     if (existingVer && existingVer.deptHeadStatus === 'REVISE') {
       setReviewStatus('REVISE')
       setReviewComment(existingVer.deptHeadComment || '')
@@ -313,7 +327,7 @@ export default function DeptHeadDashboardPage() {
   const handleModalRoundChange = (round: number) => {
     setSelectedRound(round)
     if (!selectedCourse) return
-    const existingVer = selectedCourse.verifications.find((v) => v.round === round)
+    const existingVer = toSafeArray(selectedCourse.verifications).find((v) => v.round === round)
     if (existingVer && existingVer.deptHeadStatus === 'REVISE') {
       setReviewStatus('REVISE')
       setReviewComment(existingVer.deptHeadComment || '')
@@ -461,7 +475,7 @@ export default function DeptHeadDashboardPage() {
   }
 
   return (
-    <RoleGuard allowedRoles={['DEPT_HEAD', 'ADMIN']}>
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'DEPT_HEAD']}>
       <DashboardShell
         title="ตรวจรับรองคะแนนกลุ่มสาระฯ"
         description="สำหรับหัวหน้ากลุ่มสาระการเรียนรู้ ตรวจสอบความถูกต้องและอนุมัติหรือส่งกลับแก้ไขคะแนนประจำ 3 ระยะ"
@@ -579,8 +593,8 @@ export default function DeptHeadDashboardPage() {
                   </select>
                 </div>
 
-                {/* Department Selector (For Admin) or Fixed Department Badge (For Dept Head) */}
-                {userRole === 'ADMIN' ? (
+                {/* Department Selector (For Admin/SuperAdmin) or Fixed Department Badge (For Dept Head) */}
+                {isAdminOrAbove ? (
                   <div className="flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/50 px-2.5 py-1.5 rounded-xl border border-border">
                     <Building className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400 shrink-0" />
                     <span className="font-medium">กลุ่มสาระฯ:</span>
@@ -698,13 +712,15 @@ export default function DeptHeadDashboardPage() {
                   </thead>
                   <tbody className="divide-y divide-border">
                     {paginatedCourses.map((item, idx) => {
-                      const v1 = item.verifications.find((v) => v.round === 1)
-                      const v2 = item.verifications.find((v) => v.round === 2)
-                      const v3 = item.verifications.find((v) => v.round === 3)
+                      const verifications = toSafeArray(item.verifications)
+                      const rooms = toSafeArray(item.rooms)
+                      const v1 = verifications.find((v) => v.round === 1)
+                      const v2 = verifications.find((v) => v.round === 2)
+                      const v3 = verifications.find((v) => v.round === 3)
                       const rowIndex = (currentPage - 1) * pageSize + idx + 1
 
                       // Check if any round needs review
-                      const hasPendingReview = item.verifications.some(
+                      const hasPendingReview = verifications.some(
                         (v) => v.teacherSubmitted && v.deptHeadStatus === 'PENDING'
                       )
 
@@ -740,7 +756,7 @@ export default function DeptHeadDashboardPage() {
 
                           <td className="py-3 px-4">
                             <div className="flex flex-wrap gap-1 max-w-[180px]">
-                              {item.rooms.slice(0, 3).map((r) => (
+                              {rooms.slice(0, 3).map((r) => (
                                 <span
                                   key={r}
                                   className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-muted text-muted-foreground"
@@ -748,9 +764,9 @@ export default function DeptHeadDashboardPage() {
                                   {r}
                                 </span>
                               ))}
-                              {item.rooms.length > 3 && (
+                              {rooms.length > 3 && (
                                 <span className="px-1.5 py-0.5 rounded text-[10px] bg-muted text-muted-foreground">
-                                  +{item.rooms.length - 3} ห้อง
+                                  +{rooms.length - 3} ห้อง
                                 </span>
                               )}
                               <span className="text-muted-foreground text-[11px] ml-1">
@@ -878,7 +894,7 @@ export default function DeptHeadDashboardPage() {
                   <div>
                     <span className="text-muted-foreground">ห้องที่สอน: </span>
                     <strong className="text-foreground font-mono">
-                      {selectedCourse.rooms.join(', ')}
+                      {toSafeArray(selectedCourse.rooms).join(', ') || '-'}
                     </strong>
                   </div>
                   <div>
@@ -894,7 +910,7 @@ export default function DeptHeadDashboardPage() {
                   </label>
                   <div className="grid grid-cols-3 gap-2 p-1 rounded-2xl bg-muted border border-border">
                     {[1, 2, 3].map((r) => {
-                      const ver = selectedCourse.verifications.find((v) => v.round === r)
+                      const ver = toSafeArray(selectedCourse.verifications).find((v) => v.round === r)
                       const isSelected = selectedRound === r
                       return (
                         <button
@@ -929,7 +945,7 @@ export default function DeptHeadDashboardPage() {
 
                 {/* Status Info for Selected Round */}
                 {(() => {
-                  const currentVer = selectedCourse.verifications.find((v) => v.round === selectedRound)
+                  const currentVer = toSafeArray(selectedCourse.verifications).find((v) => v.round === selectedRound)
                   return (
                     <>
                       {/* Unlock Request Highlight Box */}
@@ -960,7 +976,7 @@ export default function DeptHeadDashboardPage() {
                             </p>
                           </div>
 
-                          {currentVer.round === 3 && currentVer.sgsTransferred && userRole !== 'ADMIN' && (
+                          {currentVer.round === 3 && currentVer.sgsTransferred && !isAdminOrAbove && (
                             <div className="p-2.5 rounded-xl bg-rose-50 dark:bg-rose-950/40 border border-rose-200 dark:border-rose-800 text-[11px] text-rose-700 dark:text-rose-300 flex items-start gap-2">
                               <AlertTriangle className="w-4 h-4 shrink-0 mt-0.5" />
                               <span>
@@ -972,7 +988,7 @@ export default function DeptHeadDashboardPage() {
                           <div className="flex items-center gap-2 pt-1">
                             <button
                               type="button"
-                              disabled={isProcessingUnlock || (currentVer.round === 3 && currentVer.sgsTransferred && userRole !== 'ADMIN')}
+                              disabled={isProcessingUnlock || (currentVer.round === 3 && currentVer.sgsTransferred && !isAdminOrAbove)}
                               onClick={() => handleApproveUnlock(selectedCourse.course.id, selectedRound)}
                               className="flex-1 py-2 px-3 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
                             >
@@ -1099,6 +1115,7 @@ export default function DeptHeadDashboardPage() {
                 <Link
                   href={`/courses/${selectedCourse.course.id}`}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-medium underline-offset-4 hover:underline"
                 >
                   <Eye className="w-3.5 h-3.5" />

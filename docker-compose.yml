@@ -6,17 +6,27 @@ services:
       dockerfile: Dockerfile
     container_name: tea-backend
     restart: always
+    mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       - ENVIRONMENT=production
       - PORT=8080
       - DB_HOST=${DB_HOST:-tea-db}
       - DB_PORT=${DB_PORT:-5432}
       - DB_USER=${POSTGRES_USER:-tea_user}
-      - DB_PASSWORD=${POSTGRES_PASSWORD:-tea_password}
+      - DB_PASSWORD=${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}
       - DB_NAME=${POSTGRES_DB:-tunorth-tea_db}
-      - DATABASE_URL=postgres://${POSTGRES_USER:-tea_user}:${POSTGRES_PASSWORD:-tea_password}@${DB_HOST:-tea-db}:${DB_PORT:-5432}/${POSTGRES_DB:-tunorth-tea_db}?sslmode=disable
-      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://tea.tn.ac.th,http://tea.local,http://192.168.165.11:8010,http://localhost:3000,http://localhost:8010}
-      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:-tunorth-newtea-super-secret-key-2026-phase1}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-tea_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@${DB_HOST:-tea-db}:${DB_PORT:-5432}/${POSTGRES_DB:-tunorth-tea_db}?sslmode=disable&TimeZone=Asia/Bangkok
+      - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://tea.tn.ac.th,http://192.168.165.11:8010}
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
+      - BOOTSTRAP_SETUP_TOKEN=${BOOTSTRAP_SETUP_TOKEN:-}
+      - INITIAL_ADMIN_EMAIL=${INITIAL_ADMIN_EMAIL:-admin@tn.ac.th}
+      - INITIAL_ADMIN_PASSWORD=${INITIAL_ADMIN_PASSWORD:-}
+      - UPLOAD_DIR=/app/uploads
     volumes:
       - ../../data/uploads/tea:/app/uploads
     healthcheck:
@@ -36,6 +46,12 @@ services:
         - BACKEND_INTERNAL_URL=http://tea-backend:8080
     container_name: tea-frontend
     restart: always
+    mem_limit: 512m
+    logging:
+      driver: "json-file"
+      options:
+        max-size: "10m"
+        max-file: "3"
     environment:
       - NODE_ENV=production
       - PORT=3000
@@ -43,13 +59,20 @@ services:
       - BACKEND_INTERNAL_URL=http://tea-backend:8080
       - NEXT_PUBLIC_API_URL=${NEXT_PUBLIC_API_URL:-}
       - NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL:-}
-      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:-tunorth-newtea-super-secret-key-2026-phase1}
+      - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:?BETTER_AUTH_SECRET must be set}
       - BETTER_AUTH_URL=${BETTER_AUTH_URL:-https://tea.tn.ac.th}
-      - DATABASE_URL=postgres://${POSTGRES_USER:-tea_user}:${POSTGRES_PASSWORD:-tea_password}@${DB_HOST:-tea-db}:5432/${POSTGRES_DB:-tunorth-tea_db}?sslmode=disable
-      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
-      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
+      - DATABASE_URL=postgres://${POSTGRES_USER:-tea_user}:${POSTGRES_PASSWORD:?POSTGRES_PASSWORD must be set}@${DB_HOST:-tea-db}:${DB_PORT:-5432}/${POSTGRES_DB:-tunorth-tea_db}?sslmode=disable
+      - ALLOWED_AUTH_EMAILS=${ALLOWED_AUTH_EMAILS:-}
+      - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID:-}
+      - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET:-}
     depends_on:
-      - tea-backend
+      tea-backend:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 15s
+      timeout: 5s
+      retries: 5
     networks:
       - tunorth-net
 

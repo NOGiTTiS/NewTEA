@@ -3,9 +3,11 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { DashboardShell } from '@/components/dashboard-shell'
+import { RoleGuard } from '@/components/role-guard'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { fetchApi } from '@/lib/api'
+import { DEPARTMENTS } from '@/lib/constants'
 import { sortRooms } from '@/lib/utils'
 import { useSession } from '@/lib/auth-client'
 import {
@@ -15,16 +17,13 @@ import {
   Users,
   GraduationCap,
   Clock,
-  Sparkles,
   Edit2,
   Trash2,
   UserPlus,
   X,
   FileSpreadsheet,
-  CheckCircle2,
   Layers,
   ArrowRight,
-  Check,
   Eye,
   Printer,
   Calendar
@@ -75,18 +74,6 @@ interface CourseSummary {
   canEdit?: boolean
 }
 
-const DEPARTMENTS = [
-  'กลุ่มสาระการเรียนรู้ภาษาไทย',
-  'กลุ่มสาระการเรียนรู้คณิตศาสตร์',
-  'กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี',
-  'กลุ่มสาระการเรียนรู้สังคมศึกษา ศาสนา และวัฒนธรรม',
-  'กลุ่มสาระการเรียนรู้สุขศึกษาและพลศึกษา',
-  'กลุ่มสาระการเรียนรู้ศิลปะ',
-  'กลุ่มสาระการเรียนรู้การงานอาชีพ',
-  'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ',
-  'กิจกรรมพัฒนาผู้เรียน'
-]
-
 const STANDARD_ELECTIVES = [
   'ทัศนศิลป์',
   'ดนตรีไทย',
@@ -100,7 +87,7 @@ const STANDARD_ELECTIVES = [
 ]
 
 export default function CoursesManagementPage() {
-  const { data: session } = useSession()
+  useSession()
   const [courses, setCourses] = React.useState<CourseSummary[]>([])
   const [allTeachers, setAllTeachers] = React.useState<TeacherUser[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
@@ -112,6 +99,11 @@ export default function CoursesManagementPage() {
 
   // Filters
   const [searchQuery, setSearchQuery] = React.useState('')
+  const [debouncedSearch, setDebouncedSearch] = React.useState('')
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 300)
+    return () => clearTimeout(t)
+  }, [searchQuery])
   const [selectedDept, setSelectedDept] = React.useState('')
   const [currentPage, setCurrentPage] = React.useState(1)
   const [pageSize, setPageSize] = React.useState(12)
@@ -175,87 +167,87 @@ export default function CoursesManagementPage() {
   const [terms, setTerms] = React.useState<AcademicTerm[]>([])
   const [selectedTermId, setSelectedTermId] = React.useState<string>('')
 
-  // Load Terms
+  // Load initial reference data (terms, teachers, rooms) in parallel
+  const [allSystemRooms, setAllSystemRooms] = React.useState<string[]>([])
   React.useEffect(() => {
-    fetchApi<{ terms: AcademicTerm[] }>('/api/terms')
-      .then((data) => {
-        const fetched = data.terms || []
+    const controller = new AbortController()
+    Promise.allSettled([
+      fetchApi<{ terms: AcademicTerm[] }>('/api/terms', { signal: controller.signal }),
+      fetchApi<{ teachers: TeacherUser[] }>('/api/advisors', { signal: controller.signal }),
+      fetchApi<{ rooms: { id: string }[] }>('/api/rooms', { signal: controller.signal })
+    ]).then(([termsRes, advisorsRes, roomsRes]) => {
+      if (controller.signal.aborted) return
+      if (termsRes.status === 'fulfilled') {
+        const fetched = termsRes.value.terms || []
         setTerms(fetched)
         const active = fetched.find((t) => t.isActive) || fetched[0]
-        if (active) {
-          setSelectedTermId(active.id)
-        }
-      })
-      .catch(() => {})
+        if (active) setSelectedTermId(active.id)
+      }
+      if (advisorsRes.status === 'fulfilled') {
+        setAllTeachers(advisorsRes.value.teachers || [])
+      }
+      if (roomsRes.status === 'fulfilled' && roomsRes.value?.rooms) {
+        setAllSystemRooms(sortRooms(roomsRes.value.rooms.map((r) => r.id)))
+      }
+    })
+    return () => controller.abort()
   }, [])
 
   // Load Courses
-  const loadCourses = React.useCallback(async () => {
+  const loadCourses = React.useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true)
     try {
       const params = new URLSearchParams()
       params.set('scope', scope)
       if (selectedTermId) params.set('term_id', selectedTermId)
-      if (searchQuery) params.set('search', searchQuery)
+      if (debouncedSearch) params.set('search', debouncedSearch)
       if (selectedDept) params.set('department', selectedDept)
 
       const res = await fetchApi<{
         courses: CourseSummary[]
         myCount?: number
         allCount?: number
-      }>(`/api/courses?${params.toString()}`)
+      }>(`/api/courses?${params.toString()}`, { signal })
       setCourses(res.courses || [])
       if (typeof res.myCount === 'number') setMyCount(res.myCount)
       if (typeof res.allCount === 'number') setAllCount(res.allCount)
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
       toast.error('ไม่สามารถโหลดรายวิชาได้')
     } finally {
-      setIsLoading(false)
+      if (!signal?.aborted) setIsLoading(false)
     }
-  }, [searchQuery, selectedDept, scope, selectedTermId])
+  }, [debouncedSearch, selectedDept, scope, selectedTermId])
 
   React.useEffect(() => {
-    loadCourses()
+    const controller = new AbortController()
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) void loadCourses(controller.signal)
+    })
+    return () => controller.abort()
   }, [loadCourses])
 
-  // Load Teachers for suggestions
-  React.useEffect(() => {
-    fetchApi<{ teachers: TeacherUser[] }>('/api/advisors')
-      .then((data) => setAllTeachers(data.teachers || []))
-      .catch(() => {})
-  }, [])
-
-  // Load all system rooms dynamically
-  const [allSystemRooms, setAllSystemRooms] = React.useState<string[]>([])
-  React.useEffect(() => {
-    fetchApi<{ rooms: { id: string }[] }>('/api/rooms')
-      .then((data) => {
-        if (data && data.rooms) {
-          setAllSystemRooms(sortRooms(data.rooms.map((r) => r.id)))
-        }
-      })
-      .catch(() => {})
-  }, [])
-
   // Auto update total hours when credits change
-  React.useEffect(() => {
+  const [prevCredits, setPrevCredits] = React.useState(credits)
+  if (prevCredits !== credits) {
+    setPrevCredits(credits)
     setTotalHours(Math.round(credits * 40))
-  }, [credits])
+  }
 
-  // System rooms for the selected grade (fallback to 15 if not loaded)
+  // System rooms for the selected grade (fallback to 16 if not loaded)
   const gradeRooms = React.useMemo(() => {
     const matched = allSystemRooms.filter((r) => r.startsWith(`${targetGrade}.`))
     if (matched.length > 0) {
       return sortRooms(matched)
     }
-    return Array.from({ length: 15 }, (_, i) => `${targetGrade}.${i + 1}`)
+    return Array.from({ length: 16 }, (_, i) => `${targetGrade}.${i + 1}`)
   }, [allSystemRooms, targetGrade])
 
   // Handle Target Grade change
   const handleGradeChange = (g: string) => {
     setTargetGrade(g)
     const gRooms = allSystemRooms.filter((r) => r.startsWith(`${g}.`))
-    const fallbackRooms = gRooms.length > 0 ? gRooms : Array.from({ length: 15 }, (_, i) => `${g}.${i + 1}`)
+    const fallbackRooms = gRooms.length > 0 ? gRooms : Array.from({ length: 16 }, (_, i) => `${g}.${i + 1}`)
     if (targetGroupType === 'ALL_ROOMS') {
       setSelectedRooms(sortRooms(fallbackRooms))
     } else {
@@ -421,7 +413,7 @@ export default function CoursesManagementPage() {
     }
     const match = course.courseCode ? course.courseCode.match(/[^\d]*(\d)/) : null
     const grade = match ? match[1] : '4'
-    return Array.from({ length: 15 }, (_, i) => `${grade}.${i + 1}`)
+    return Array.from({ length: 16 }, (_, i) => `${grade}.${i + 1}`)
   }, [])
 
   // Helper to compute remaining rooms not assigned to other teachers
@@ -624,17 +616,18 @@ export default function CoursesManagementPage() {
   }
 
   return (
-    <DashboardShell
-      title="รายวิชาและบันทึกคะแนน"
-      description="ระบบจัดการรายวิชา ตารางกรอกคะแนนแยกแท็บรายห้อง และคำนวณเกรดอัตโนมัติ"
-      badge={`${courses.length} วิชา`}
-      actions={
-        <button
-          type="button"
-          onClick={() => {
-            setSelectedRooms(Array.from({ length: 15 }, (_, i) => `4.${i + 1}`))
-            setIsCreateModalOpen(true)
-          }}
+    <RoleGuard>
+      <DashboardShell
+        title="รายวิชาและบันทึกคะแนน"
+        description="ระบบจัดการรายวิชา ตารางกรอกคะแนนแยกแท็บรายห้อง และคำนวณเกรดอัตโนมัติ"
+        badge={`${courses.length} วิชา`}
+        actions={
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedRooms(Array.from({ length: 16 }, (_, i) => `4.${i + 1}`))
+              setIsCreateModalOpen(true)
+            }}
           className="flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4 shrink-0" />
@@ -951,7 +944,7 @@ export default function CoursesManagementPage() {
               <button
                 type="button"
                 onClick={() => {
-                  setSelectedRooms(Array.from({ length: 15 }, (_, i) => `4.${i + 1}`))
+                  setSelectedRooms(Array.from({ length: 16 }, (_, i) => `4.${i + 1}`))
                   setIsCreateModalOpen(true)
                 }}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer"
@@ -1163,7 +1156,7 @@ export default function CoursesManagementPage() {
                     </button>
                   </div>
 
-                  <div className="grid grid-cols-5 gap-1.5">
+                  <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                     {gradeRooms.map((room) => {
                       const isChecked = selectedRooms.includes(room)
                       return (
@@ -1359,7 +1352,7 @@ export default function CoursesManagementPage() {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                         {getCourseActiveRooms(selectedCourseForCoTeachers).map((room) => {
                           const isChecked = editTeacherRooms.includes(room)
                           return (
@@ -1470,7 +1463,7 @@ export default function CoursesManagementPage() {
                         </button>
                       </div>
 
-                      <div className="grid grid-cols-4 gap-1.5">
+                      <div className="grid grid-cols-4 sm:grid-cols-8 gap-1.5">
                         {getCourseActiveRooms(selectedCourseForCoTeachers).map((room) => {
                           const isChecked = assignedTeacherRooms.includes(room)
                           return (
@@ -1687,6 +1680,7 @@ export default function CoursesManagementPage() {
           </div>
         </div>
       )}
-    </DashboardShell>
+      </DashboardShell>
+    </RoleGuard>
   )
 }

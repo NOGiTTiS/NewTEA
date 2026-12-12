@@ -18,6 +18,7 @@ func TestRoomValidationRules(t *testing.T) {
 		{5, 1, "5.1", true},
 		{5, 16, "5.16", true},
 		{6, 15, "6.15", true},
+		{6, 16, "6.16", true},
 		{6, 20, "6.20", true},
 		{3, 1, "", false},    // Grade too low
 		{7, 1, "", false},    // Grade too high

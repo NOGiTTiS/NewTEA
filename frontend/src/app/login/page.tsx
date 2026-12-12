@@ -2,20 +2,18 @@
 
 import * as React from 'react'
 import { ThemeToggle } from '@/components/theme-toggle'
-import { authClient, signIn, signUp } from '@/lib/auth-client'
+import { authClient, signIn } from '@/lib/auth-client'
 import { useBrandingStore } from '@/lib/branding-store'
-import { GraduationCap, Mail, Lock, User, LogIn, UserPlus, ArrowRight, ShieldCheck } from 'lucide-react'
+import { GraduationCap, Mail, Lock, LogIn, ArrowRight, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 
 export default function LoginPage() {
-  const [mode, setMode] = React.useState<'signin' | 'signup'>('signin')
-  const [name, setName] = React.useState('')
   const [email, setEmail] = React.useState('')
   const [password, setPassword] = React.useState('')
   const [isLoading, setIsLoading] = React.useState(false)
   const [isGoogleLoading, setIsGoogleLoading] = React.useState(false)
-  const { systemName, schoolName, siteLogo, siteCopyright } = useBrandingStore()
-  const displaySystemName = (systemName && systemName.split(' - ')[0]) || 'NewTEA'
+  const { shortSystemName, schoolName, siteLogo, siteCopyright } = useBrandingStore()
+  const displaySystemName = shortSystemName || 'NewTEA'
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault()
@@ -26,34 +24,15 @@ export default function LoginPage() {
 
     setIsLoading(true)
     try {
-      if (mode === 'signin') {
-        const res = await signIn.email({
-          email,
-          password
-        })
-        if (res.error) {
-          toast.error(res.error.message || 'เข้าสู่ระบบไม่สำเร็จ')
-        } else {
-          toast.success('เข้าสู่ระบบสำเร็จ')
-          window.location.href = '/'
-        }
+      const res = await signIn.email({
+        email: email.trim(),
+        password
+      })
+      if (res.error) {
+        toast.error(res.error.message || 'เข้าสู่ระบบไม่สำเร็จ')
       } else {
-        if (!name.trim()) {
-          toast.error('กรุณาระบุชื่อ-นามสกุล')
-          setIsLoading(false)
-          return
-        }
-        const res = await signUp.email({
-          name: name.trim(),
-          email: email.trim(),
-          password
-        })
-        if (res.error) {
-          toast.error(res.error.message || 'ลงทะเบียนไม่สำเร็จ')
-        } else {
-          toast.success('ลงทะเบียนและเข้าสู่ระบบสำเร็จ')
-          window.location.href = '/'
-        }
+        toast.success('เข้าสู่ระบบสำเร็จ')
+        window.location.href = '/'
       }
     } catch {
       toast.error('เกิดข้อผิดพลาดในการเชื่อมต่อระบบ')
@@ -126,37 +105,11 @@ export default function LoginPage() {
               <ShieldCheck className="w-6 h-6" />
             </div>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
-              {mode === 'signin' ? `เข้าสู่ระบบ ${displaySystemName}` : 'ลงทะเบียนใช้งานครั้งแรก'}
+              เข้าสู่ระบบ {displaySystemName}
             </h2>
             <p className="text-xs sm:text-sm text-muted-foreground">
               {schoolName}
             </p>
-          </div>
-
-          {/* Mode Switcher Tabs */}
-          <div className="grid grid-cols-2 p-1 rounded-2xl bg-muted/60 border border-border text-xs font-semibold">
-            <button
-              type="button"
-              onClick={() => setMode('signin')}
-              className={`py-2 rounded-xl transition-all cursor-pointer ${
-                mode === 'signin'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              เข้าสู่ระบบ (Sign In)
-            </button>
-            <button
-              type="button"
-              onClick={() => setMode('signup')}
-              className={`py-2 rounded-xl transition-all cursor-pointer ${
-                mode === 'signup'
-                  ? 'bg-background text-foreground shadow-xs'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              ลงทะเบียน (Sign Up)
-            </button>
           </div>
 
           {/* Google SSO Button */}
@@ -198,40 +151,23 @@ export default function LoginPage() {
 
           <div className="flex items-center gap-3">
             <div className="flex-1 h-px bg-border" />
-            <span className="text-xs text-muted-foreground uppercase font-medium">หรือใช้อีเมลโรงเรียน</span>
+            <span className="text-xs text-muted-foreground uppercase font-medium">หรือใช้อีเมลและรหัสผ่าน</span>
             <div className="flex-1 h-px bg-border" />
           </div>
 
           {/* Email/Password Form */}
           <form onSubmit={handleEmailAuth} className="space-y-4">
-            {mode === 'signup' && (
-              <div className="space-y-1.5">
-                <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
-                  <User className="w-3.5 h-3.5 text-muted-foreground" />
-                  ชื่อ - นามสกุล (เช่น นายสมชาย ใจดี)
-                </label>
-                <input
-                  type="text"
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="ชื่อ - สกุล"
-                  className="w-full px-4 py-2.5 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 text-sm transition-all"
-                  required
-                />
-              </div>
-            )}
-
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-muted-foreground" />
-                อีเมลโรงเรียน (@tn.ac.th)
+                อีเมล (@tn.ac.th)
               </label>
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="teacher@tn.ac.th"
-                className="w-full px-4 py-2.5 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 text-sm transition-all"
+                placeholder="name@tn.ac.th"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-all"
                 required
               />
             </div>
@@ -239,15 +175,14 @@ export default function LoginPage() {
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 text-muted-foreground" />
-                รหัสผ่าน (อย่างน้อย 8 ตัวอักษร)
+                รหัสผ่าน (Password)
               </label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="••••••••"
-                minLength={8}
-                className="w-full px-4 py-2.5 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 text-sm transition-all"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-all"
                 required
               />
             </div>
@@ -255,33 +190,31 @@ export default function LoginPage() {
             <button
               type="submit"
               disabled={isLoading || isGoogleLoading}
-              className="w-full flex items-center justify-center gap-2 px-5 py-3 rounded-2xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white font-semibold text-sm transition-all shadow-md shadow-brand-500/25 disabled:opacity-60 cursor-pointer"
+              className="w-full flex items-center justify-center gap-2 px-4 py-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-sm shadow-md shadow-brand-500/20 transition-all disabled:opacity-60 cursor-pointer"
             >
               {isLoading ? (
-                <span>กำลังดำเนินการ...</span>
-              ) : mode === 'signin' ? (
+                <div className="w-5 h-5 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              ) : (
                 <>
                   <LogIn className="w-4 h-4" />
                   <span>เข้าสู่ระบบ</span>
-                  <ArrowRight className="w-4 h-4" />
-                </>
-              ) : (
-                <>
-                  <UserPlus className="w-4 h-4" />
-                  <span>สร้างบัญชีและเข้าใช้งาน</span>
-                  <ArrowRight className="w-4 h-4" />
+                  <ArrowRight className="w-4 h-4 ml-1" />
                 </>
               )}
             </button>
           </form>
 
-          <p className="text-center text-xs text-muted-foreground">
-            สำหรับครูและบุคลากร {schoolName}
-          </p>
+          <div className="pt-2 text-center border-t border-border/60">
+            <p className="text-[11px] text-muted-foreground leading-relaxed">
+              ระบบปิดการสมัครสมาชิกสาธารณะ กรุณาเข้าสู่ระบบด้วย Google Workspace (<strong>@tn.ac.th</strong>) หรือติดต่อผู้ดูแลระบบสูงสุด (Super Admin) เพื่อขอรับบัญชีใช้งาน
+            </p>
+          </div>
         </div>
       </main>
-      <footer className="py-4 text-center text-xs text-muted-foreground border-t border-border/40 bg-card/20 transition-colors">
-        {siteCopyright || '© 2026 โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ. All rights reserved.'}
+
+      {/* Footer */}
+      <footer className="p-4 text-center text-xs text-muted-foreground border-t border-border/50">
+        {siteCopyright}
       </footer>
     </div>
   )

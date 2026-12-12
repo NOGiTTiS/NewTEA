@@ -2,21 +2,19 @@
 
 import * as React from 'react'
 import { fetchApi, uploadFileApi } from '@/lib/api'
+import { DEPARTMENTS } from '@/lib/constants'
 import { RoleGuard } from '@/components/role-guard'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { useSession } from '@/lib/auth-client'
+import { useBrandingStore } from '@/lib/branding-store'
 import {
   Users,
   Shield,
   Search,
-  Filter,
-  Check,
   AlertCircle,
-  GraduationCap,
   Sparkles,
-  BookOpen,
   UserCheck,
   ShieldAlert,
   Building,
@@ -29,15 +27,12 @@ import {
   Lock,
   Mail,
   User as UserIcon,
-  HelpCircle,
   Upload,
   Download,
   FileSpreadsheet,
   FileText
 } from 'lucide-react'
 import { toast } from 'sonner'
-
-const API_BASE = process.env.NEXT_PUBLIC_API_URL || ''
 
 interface UserItem {
   id: string
@@ -53,6 +48,7 @@ interface UserListResponse {
   users: UserItem[]
   total: number
   roleStats: Record<string, number>
+  superAdminCount?: number
   adminCount: number
 }
 
@@ -61,31 +57,28 @@ const ROLE_OPTIONS = [
   { value: 'ADVISOR', label: 'ครูที่ปรึกษา (ADVISOR)', color: 'text-sky-600 dark:text-sky-400 bg-sky-50 dark:bg-sky-950/40 border-sky-200 dark:border-sky-800' },
   { value: 'DEPT_HEAD', label: 'หัวหน้ากลุ่มสาระฯ (DEPT_HEAD)', color: 'text-emerald-600 dark:text-emerald-400 bg-emerald-50 dark:bg-emerald-950/40 border-emerald-200 dark:border-emerald-800' },
   { value: 'ACADEMIC', label: 'ฝ่ายวิชาการ (ACADEMIC)', color: 'text-blue-600 dark:text-blue-400 bg-blue-50 dark:bg-blue-950/40 border-blue-200 dark:border-blue-800' },
-  { value: 'ADMIN', label: 'ผู้ดูแลระบบ (ADMIN)', color: 'text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-950/40 border-brand-200 dark:border-brand-800' }
-]
-
-const DEPARTMENTS = [
-  'กลุ่มสาระการเรียนรู้ภาษาไทย',
-  'กลุ่มสาระการเรียนรู้คณิตศาสตร์',
-  'กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี',
-  'กลุ่มสาระการเรียนรู้สังคมศึกษา ศาสนา และวัฒนธรรม',
-  'กลุ่มสาระการเรียนรู้สุขศึกษาและพลศึกษา',
-  'กลุ่มสาระการเรียนรู้ศิลปะ',
-  'กลุ่มสาระการเรียนรู้การงานอาชีพ',
-  'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ',
-  'กิจกรรมพัฒนาผู้เรียน'
+  { value: 'ADMIN', label: 'ผู้ดูแลระบบ (ADMIN)', color: 'text-brand-600 dark:text-brand-400 bg-brand-50 dark:bg-brand-950/40 border-brand-200 dark:border-brand-800' },
+  { value: 'SUPER_ADMIN', label: 'ผู้ดูแลระบบสูงสุด (SUPER_ADMIN)', color: 'text-rose-600 dark:text-rose-400 bg-rose-50 dark:bg-rose-950/40 border-rose-200 dark:border-rose-800' }
 ]
 
 export default function UserManagementPage() {
   const { data: session } = useSession()
+  const { shortSystemName } = useBrandingStore()
   const currentUserId = session?.user?.id
   const currentUserEmail = session?.user?.email
+  const currentUserRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
+  const isSuperAdmin = currentUserRole === 'SUPER_ADMIN'
 
   const [users, setUsers] = React.useState<UserItem[]>([])
   const [roleStats, setRoleStats] = React.useState<Record<string, number>>({})
-  const [adminCount, setAdminCount] = React.useState(0)
+  const [superAdminCount, setSuperAdminCount] = React.useState(0)
   const [isLoading, setIsLoading] = React.useState(true)
   const [search, setSearch] = React.useState('')
+  const [debouncedSearch, setDebouncedSearch] = React.useState('')
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(search), 300)
+    return () => clearTimeout(t)
+  }, [search])
   const [selectedRole, setSelectedRole] = React.useState<string>('ALL')
   const [selectedDept, setSelectedDept] = React.useState<string>('ALL')
   const [updatingId, setUpdatingId] = React.useState<string | null>(null)
@@ -105,7 +98,20 @@ export default function UserManagementPage() {
     createdCount: number
     updatedCount: number
     errors: string[]
+    generatedCredentials?: Array<{ name: string; email: string; temporaryPassword: string }>
   } | null>(null)
+
+  // Generate cryptographically random password
+  const generateRandomPassword = React.useCallback(() => {
+    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$'
+    const randomBytes = new Uint32Array(9)
+    crypto.getRandomValues(randomBytes)
+    let result = 'Tn@'
+    for (let i = 0; i < 9; i++) {
+      result += chars.charAt(randomBytes[i] % chars.length)
+    }
+    return result
+  }, [])
 
   // Form states
   const [createForm, setCreateForm] = React.useState({
@@ -113,7 +119,7 @@ export default function UserManagementPage() {
     email: '',
     role: 'TEACHER',
     department: 'กลุ่มสาระการเรียนรู้คณิตศาสตร์',
-    password: 'Tunorth@2026'
+    password: ''
   })
   const [isSubmitting, setIsSubmitting] = React.useState(false)
 
@@ -124,32 +130,38 @@ export default function UserManagementPage() {
     department: ''
   })
 
-  const [resetPasswordValue, setResetPasswordValue] = React.useState('Tunorth@2026')
+  const [resetPasswordValue, setResetPasswordValue] = React.useState('')
 
-  const loadUsers = React.useCallback(async () => {
+  const loadUsers = React.useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true)
     try {
       const params = new URLSearchParams()
-      if (search.trim()) params.set('search', search.trim())
+      if (debouncedSearch.trim()) params.set('search', debouncedSearch.trim())
       if (selectedRole !== 'ALL') params.set('role', selectedRole)
       if (selectedDept !== 'ALL') params.set('department', selectedDept)
 
       const queryStr = params.toString() ? `?${params.toString()}` : ''
-      const res = await fetchApi<UserListResponse>(`/api/users${queryStr}`)
+      const res = await fetchApi<UserListResponse>(`/api/users${queryStr}`, { signal })
       setUsers(res.users || [])
       setRoleStats(res.roleStats || {})
-      setAdminCount(res.adminCount || 0)
+      setSuperAdminCount(res.superAdminCount ?? res.roleStats?.SUPER_ADMIN ?? 0)
     } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
       const message = err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลผู้ใช้ได้'
       toast.error(message)
     } finally {
-      setIsLoading(false)
+      if (!signal?.aborted) setIsLoading(false)
     }
-  }, [search, selectedRole, selectedDept])
+  }, [debouncedSearch, selectedRole, selectedDept])
 
   React.useEffect(() => {
-    loadUsers()
-  }, [loadUsers])
+    if (!isSuperAdmin) return
+    const controller = new AbortController()
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) void loadUsers(controller.signal)
+    })
+    return () => controller.abort()
+  }, [isSuperAdmin, loadUsers])
 
   // Quick inline role change
   const handleRoleChange = async (userId: string, newRole: string) => {
@@ -199,25 +211,29 @@ export default function UserManagementPage() {
       toast.error('กรุณาระบุชื่อ-นามสกุล และอีเมลให้ครบถ้วน')
       return
     }
-    if (createForm.password.length < 8) {
+    if (createForm.password && createForm.password.length < 8) {
       toast.error('รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร')
       return
     }
 
     setIsSubmitting(true)
     try {
-      await fetchApi('/api/users', {
+      const res = await fetchApi<{ message: string; temporaryPassword?: string }>('/api/users', {
         method: 'POST',
         body: JSON.stringify(createForm)
       })
-      toast.success(`สร้างบัญชีผู้ใช้ ${createForm.name} สำเร็จเรียบร้อย`)
+      if (res.temporaryPassword) {
+        toast.success(`สร้างบัญชี ${createForm.name} สำเร็จ! รหัสผ่านชั่วคราว: ${res.temporaryPassword}`, { duration: 10000 })
+      } else {
+        toast.success(`สร้างบัญชีผู้ใช้ ${createForm.name} สำเร็จเรียบร้อย`)
+      }
       setIsCreateOpen(false)
       setCreateForm({
         name: '',
         email: '',
         role: 'TEACHER',
         department: 'กลุ่มสาระการเรียนรู้คณิตศาสตร์',
-        password: 'Tunorth@2026'
+        password: ''
       })
       loadUsers()
     } catch (err: unknown) {
@@ -323,11 +339,15 @@ export default function UserManagementPage() {
           createdCount: number
           updatedCount: number
           errors: string[]
+          generatedCredentials?: Array<{ name: string; email: string; temporaryPassword: string }>
         }
       }>('/api/users/import', uploadFile)
 
       toast.success(res.message || 'นำเข้าข้อมูลผู้ใช้สำเร็จ')
-      if (res.result?.errors && res.result.errors.length > 0) {
+      if (
+        (res.result?.errors && res.result.errors.length > 0) ||
+        (res.result?.generatedCredentials && res.result.generatedCredentials.length > 0)
+      ) {
         setImportResult(res.result)
       } else {
         setIsImportModalOpen(false)
@@ -342,42 +362,20 @@ export default function UserManagementPage() {
     }
   }
 
-  // Generate random password
-  const generateRandomPassword = () => {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789!@#$'
-    let result = 'Tn@'
-    for (let i = 0; i < 7; i++) {
-      result += chars.charAt(Math.floor(Math.random() * chars.length))
-    }
-    return result
-  }
-
-  const getRoleBadge = (role: string) => {
-    const opt = ROLE_OPTIONS.find((r) => r.value === role) || ROLE_OPTIONS[0]
-    return (
-      <span
-        className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg text-xs font-semibold border ${opt.color}`}
-      >
-        <Shield className="w-3 h-3" />
-        {opt.label.split(' ')[0]}
-      </span>
-    )
-  }
-
   const totalPages = Math.ceil(users.length / pageSize) || 1
   const paginatedUsers = paginateArray(users, currentPage, pageSize)
 
   return (
-    <RoleGuard allowedRoles={['ADMIN']}>
+    <RoleGuard allowedRoles={['SUPER_ADMIN']}>
       <DashboardShell
         title="จัดการบัญชีผู้ใช้และกำหนดสิทธิ์ (RBAC)"
-        description="กำหนดบทบาทครูผู้สอน หัวหน้ากลุ่มสาระฯ ฝ่ายวิชาการ และผู้ดูแลระบบ NewTEA"
+        description={`กำหนดบทบาทครูผู้สอน หัวหน้ากลุ่มสาระฯ ฝ่ายวิชาการ และผู้ดูแลระบบ ${shortSystemName}`}
         badge={`${users.length} บัญชี`}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={loadUsers}
+              onClick={() => loadUsers()}
               disabled={isLoading}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
               title="รีเฟรชข้อมูล"
@@ -550,7 +548,7 @@ export default function UserManagementPage() {
                   ) : (
                     paginatedUsers.map((u, idx) => {
                       const isSelf = u.id === currentUserId || u.email === currentUserEmail
-                      const isLastAdmin = u.role === 'ADMIN' && adminCount <= 1
+                      const isLastSuperAdmin = u.role === 'SUPER_ADMIN' && superAdminCount <= 1
                       const isRowUpdating = updatingId === u.id
                       const globalIdx = (currentPage - 1) * pageSize + idx + 1
 
@@ -620,7 +618,7 @@ export default function UserManagementPage() {
                                 type="button"
                                 onClick={() => {
                                   setResetTarget(u)
-                                  setResetPasswordValue('Tunorth@2026')
+                                  setResetPasswordValue(generateRandomPassword())
                                 }}
                                 className="p-1.5 rounded-lg border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
                                 title="รีเซ็ตรหัสผ่าน"
@@ -642,13 +640,13 @@ export default function UserManagementPage() {
                               <button
                                 type="button"
                                 onClick={() => setDeleteTarget(u)}
-                                disabled={isSelf || isLastAdmin}
+                                disabled={isSelf || isLastSuperAdmin}
                                 className="p-1.5 rounded-lg border border-border bg-card hover:bg-rose-50 dark:hover:bg-rose-950/30 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                                 title={
                                   isSelf
                                     ? 'ไม่สามารถลบบัญชีของตนเองได้'
-                                    : isLastAdmin
-                                    ? 'ไม่สามารถลบผู้ดูแลระบบคนสุดท้ายได้'
+                                    : isLastSuperAdmin
+                                    ? 'ไม่สามารถลบผู้ดูแลระบบสูงสุด (SUPER_ADMIN) คนสุดท้ายได้'
                                     : 'ลบบัญชีผู้ใช้'
                                 }
                               >
@@ -678,7 +676,7 @@ export default function UserManagementPage() {
               <div className="flex items-center justify-end text-xs text-muted-foreground pt-2 border-t border-border/50">
                 <span className="flex items-center gap-1.5">
                   <ShieldAlert className="w-3.5 h-3.5 text-brand-500" />
-                  <span>ผู้ดูแลระบบ (ADMIN) ในระบบ: <strong>{adminCount}</strong> ท่าน</span>
+                  <span>ผู้ดูแลระบบสูงสุด (SUPER_ADMIN) ในระบบ: <strong>{superAdminCount}</strong> ท่าน</span>
                 </span>
               </div>
             </div>
@@ -696,7 +694,7 @@ export default function UserManagementPage() {
                   </div>
                   <div>
                     <h3 className="font-bold text-base text-foreground">เพิ่มผู้ใช้งานใหม่</h3>
-                    <p className="text-xs text-muted-foreground">สร้างบัญชีครูหรือบุคลากรในระบบ NewTEA</p>
+                    <p className="text-xs text-muted-foreground">สร้างบัญชีครูหรือบุคลากรในระบบ {shortSystemName}</p>
                   </div>
                 </div>
                 <button
@@ -1147,7 +1145,7 @@ export default function UserManagementPage() {
                 </div>
                 <ul className="list-disc list-inside space-y-0.5 text-[11px] leading-relaxed">
                   <li>หากพบอีเมลเดิมในระบบ ระบบจะอัปเดตชื่อ กลุ่มสาระฯ และสิทธิ์ให้ โดยไม่เขียนทับรหัสผ่านเดิม</li>
-                  <li>หากไม่ระบุรหัสผ่าน ระบบจะตั้งรหัสผ่านเริ่มต้นเป็น <code className="font-mono text-[10px] px-1 bg-muted rounded">Tunorth@2026</code> ให้อัตโนมัติ</li>
+                  <li>หากไม่ระบุรหัสผ่าน ระบบจะสุ่มรหัสผ่านชั่วคราวที่มีความปลอดภัยรายบุคคลให้อัตโนมัติหลังนำเข้า</li>
                   <li>ผู้ใช้สามารถเข้าสู่ระบบผ่าน Google Workspace (@tn.ac.th) หรืออีเมลและรหัสผ่านได้ทันที</li>
                 </ul>
               </div>
@@ -1161,6 +1159,21 @@ export default function UserManagementPage() {
                       เพิ่มใหม่ {importResult.createdCount} คน / อัปเดต {importResult.updatedCount} คน (รวม {importResult.totalProcessed} แถว)
                     </span>
                   </div>
+                  {importResult.generatedCredentials && importResult.generatedCredentials.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                        รหัสผ่านชั่วคราวที่ระบบสุ่มให้ ({importResult.generatedCredentials.length} บัญชี) — กรุณาบันทึกไว้แจ้งผู้ใช้:
+                      </div>
+                      <div className="max-h-32 overflow-y-auto space-y-1 pr-1">
+                        {importResult.generatedCredentials.map((cred, idx) => (
+                          <div key={idx} className="text-[11px] font-mono bg-muted/60 px-2.5 py-1.5 rounded-lg flex items-center justify-between gap-2">
+                            <span className="truncate">{cred.email}</span>
+                            <span className="font-bold text-brand-600 dark:text-brand-400 shrink-0">{cred.temporaryPassword}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {importResult.errors && importResult.errors.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-xs font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1">

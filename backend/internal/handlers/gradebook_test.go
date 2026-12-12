@@ -39,32 +39,6 @@ func TestCalculateStandardGrade(t *testing.T) {
 	}
 }
 
-func TestCalculateAuto3DAssessment(t *testing.T) {
-	cases := []struct {
-		grade        string
-		specialGrade string
-		expected     int
-	}{
-		{"4", "", 3},
-		{"3.5", "", 3},
-		{"3", "", 3},
-		{"2.5", "", 3},
-		{"2", "", 3},
-		{"1.5", "", 2},
-		{"1", "", 2},
-		{"0", "", 1},
-		{"4", "มส", 1},
-		{"3", "ร", 1},
-	}
-
-	for _, c := range cases {
-		actual := CalculateAuto3DAssessment(c.grade, c.specialGrade)
-		if actual != c.expected {
-			t.Errorf("CalculateAuto3DAssessment(%s, %s) = %d, expected %d", c.grade, c.specialGrade, actual, c.expected)
-		}
-	}
-}
-
 func TestMapGradeToAspectLevel(t *testing.T) {
 	aspect := AssessmentAspectCriteria{
 		Name:              "คุณลักษณะอันพึงประสงค์",
@@ -91,6 +65,8 @@ func TestMapGradeToAspectLevel(t *testing.T) {
 		{"0", "", 1},
 		{"4", "มส", 1},
 		{"3.5", "ร", 1},
+		{"0", "ผ", 3},
+		{"0", "มผ", 0},
 	}
 
 	for _, c := range cases {
@@ -129,9 +105,15 @@ func TestGenerateDesirableSubscoresArray(t *testing.T) {
 	}
 
 	json1 := GenerateDesirableSubscoresArray(1)
-	expected1 := "[3,3,1,1,1,1,1,3]"
+	expected1 := "[1,1,1,1,1,1,1,1]"
 	if json1 != expected1 {
 		t.Errorf("GenerateDesirableSubscoresArray(1) = %s, expected %s", json1, expected1)
+	}
+
+	json0 := GenerateDesirableSubscoresArray(0)
+	expected0 := "[0,0,0,0,0,0,0,0]"
+	if json0 != expected0 {
+		t.Errorf("GenerateDesirableSubscoresArray(0) = %s, expected %s", json0, expected0)
 	}
 }
 

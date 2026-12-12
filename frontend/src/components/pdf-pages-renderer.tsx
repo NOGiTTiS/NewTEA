@@ -1,53 +1,70 @@
 'use client'
 
 import React, { useEffect, useState } from 'react'
-import { FileText, Loader2, AlertCircle, ExternalLink } from 'lucide-react'
+import { Loader2, AlertCircle, ExternalLink } from 'lucide-react'
 
 interface PdfPagesRendererProps {
   pdfUrl: string
   title: string
   courseCode?: string
   footerLabel?: string
+  onStatusChange?: (isLoading: boolean) => void
 }
 
 export function PdfPagesRenderer({
   pdfUrl,
   title,
   courseCode,
-  footerLabel = 'แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'
+  footerLabel = 'แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ',
+  onStatusChange
 }: PdfPagesRendererProps) {
   const [pages, setPages] = useState<string[]>([])
   const [isLoading, setIsLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
+  const objectUrlsRef = React.useRef<string[]>([])
+
+  useEffect(() => {
+    onStatusChange?.(isLoading)
+  }, [isLoading, onStatusChange])
 
   useEffect(() => {
     let isCancelled = false
+    let loadingTask: { destroy?: () => Promise<void>; promise: Promise<import('pdfjs-dist').PDFDocumentProxy> } | null = null
+    let pdfDoc: (import('pdfjs-dist').PDFDocumentProxy & { destroy?: () => Promise<void>; cleanup?: () => Promise<void> }) | null = null
+
+    const revokePreviousUrls = () => {
+      for (const u of objectUrlsRef.current) {
+        URL.revokeObjectURL(u)
+      }
+      objectUrlsRef.current = []
+    }
 
     const renderPdf = async () => {
       try {
         setIsLoading(true)
         setError(null)
 
-        // Dynamically import pdfjs-dist in client
         const pdfjsLib = await import('pdfjs-dist')
         pdfjsLib.GlobalWorkerOptions.workerSrc = '/pdf.worker.min.mjs'
 
-        const loadingTask = pdfjsLib.getDocument({ url: pdfUrl })
-        const pdf = await loadingTask.promise
+        loadingTask = pdfjsLib.getDocument({ url: pdfUrl, withCredentials: true })
+        pdfDoc = await loadingTask.promise
 
         const renderedPageUrls: string[] = []
 
-        for (let pageNum = 1; pageNum <= pdf.numPages; pageNum++) {
+        for (let pageNum = 1; pageNum <= pdfDoc.numPages; pageNum++) {
           if (isCancelled) return
 
-          const page = await pdf.getPage(pageNum)
-          // Use scale 2.0 for crisp 300DPI-like print quality
+          const page = await pdfDoc.getPage(pageNum)
           const viewport = page.getViewport({ scale: 2.0 })
 
           const canvas = document.createElement('canvas')
           const context = canvas.getContext('2d')
 
-          if (!context) continue
+          if (!context) {
+            page.cleanup()
+            continue
+          }
 
           canvas.height = viewport.height
           canvas.width = viewport.width
@@ -58,19 +75,45 @@ export function PdfPagesRenderer({
             viewport: viewport
           }).promise
 
-          const dataUrl = canvas.toDataURL('image/png')
-          renderedPageUrls.push(dataUrl)
+          const blob = await new Promise<Blob | null>((resolve) =>
+            canvas.toBlob((b) => resolve(b), 'image/jpeg', 0.92)
+          )
+          page.cleanup()
+          canvas.width = 0
+          canvas.height = 0
+
+          if (blob) {
+            const objUrl = URL.createObjectURL(blob)
+            renderedPageUrls.push(objUrl)
+          }
         }
 
-        if (!isCancelled) {
-          setPages(renderedPageUrls)
+        if (isCancelled) {
+          for (const u of renderedPageUrls) URL.revokeObjectURL(u)
+          return
         }
+
+        revokePreviousUrls()
+        objectUrlsRef.current = renderedPageUrls
+        setPages(renderedPageUrls)
       } catch (err: unknown) {
         if (!isCancelled) {
           console.error('PDF rendering failed:', err)
           setError(err instanceof Error ? err.message : 'ไม่สามารถแสดงผลไฟล์ PDF ได้')
         }
       } finally {
+        if (pdfDoc) {
+          if (typeof pdfDoc.destroy === 'function') {
+            pdfDoc.destroy().catch(() => {})
+          } else if (typeof pdfDoc.cleanup === 'function') {
+            pdfDoc.cleanup().catch(() => {})
+          }
+          pdfDoc = null
+        }
+        if (loadingTask && typeof loadingTask.destroy === 'function') {
+          loadingTask.destroy().catch(() => {})
+          loadingTask = null
+        }
         if (!isCancelled) {
           setIsLoading(false)
         }
@@ -81,12 +124,26 @@ export function PdfPagesRenderer({
 
     return () => {
       isCancelled = true
+      onStatusChange?.(false)
+      revokePreviousUrls()
+      if (pdfDoc) {
+        if (typeof pdfDoc.destroy === 'function') {
+          pdfDoc.destroy().catch(() => {})
+        } else if (typeof pdfDoc.cleanup === 'function') {
+          pdfDoc.cleanup().catch(() => {})
+        }
+        pdfDoc = null
+      }
+      if (loadingTask && typeof loadingTask.destroy === 'function') {
+        loadingTask.destroy().catch(() => {})
+        loadingTask = null
+      }
     }
-  }, [pdfUrl])
+  }, [pdfUrl, onStatusChange])
 
   if (isLoading) {
     return (
-      <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[16mm] flex flex-col justify-center items-center mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
+      <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[16mm] flex flex-col justify-center items-center mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
         <div className="flex flex-col items-center gap-3">
           <Loader2 className="w-8 h-8 animate-spin text-brand-600" />
           <p className="text-sm font-semibold text-slate-700">กำลังประมวลผลหน้าเอกสาร PDF ({title})...</p>
@@ -98,7 +155,7 @@ export function PdfPagesRenderer({
 
   if (error || pages.length === 0) {
     return (
-      <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
+      <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
         <div className="border-b-2 border-black pb-3 text-center space-y-1">
           <h2 className="text-xl font-bold tracking-tight text-black">{title}</h2>
           {courseCode && <p className="text-xs text-black">รหัสวิชา {courseCode}</p>}
@@ -131,7 +188,7 @@ export function PdfPagesRenderer({
       {pages.map((pageDataUrl, index) => (
         <section
           key={index}
-          className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+          className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
         >
           {/* Header */}
           <div className="border-b border-black pb-2 text-center space-y-0.5">

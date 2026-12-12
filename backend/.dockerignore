@@ -1,7 +1,10 @@
 .git
 .gitignore
+.env
+.env.*
 tmp/
 *.exe
 *.log
 uploads/
+*.csv
 .air.toml

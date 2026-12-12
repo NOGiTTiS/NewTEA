@@ -16,21 +16,40 @@ type HealthResponse struct {
 }
 
 func HealthCheck(c *fiber.Ctx) error {
+	if database.DB == nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(HealthResponse{
+			Status:   "error",
+			Version:  "1.0.0",
+			Phase:    "Phase 7: Academic & Executive Reporting Suite",
+			Database: "disconnected",
+		})
+	}
+
+	sqlDB, err := database.DB.DB()
+	if err != nil || sqlDB.Ping() != nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(HealthResponse{
+			Status:   "error",
+			Version:  "1.0.0",
+			Phase:    "Phase 7: Academic & Executive Reporting Suite",
+			Database: "unavailable",
+		})
+	}
+
 	var roomCount int64
-	dbStatus := "connected"
-	if database.DB != nil {
-		if err := database.DB.Model(&models.Room{}).Count(&roomCount).Error; err != nil {
-			dbStatus = "error: " + err.Error()
-		}
-	} else {
-		dbStatus = "disconnected"
+	if err := database.DB.Model(&models.Room{}).Count(&roomCount).Error; err != nil {
+		return c.Status(fiber.StatusServiceUnavailable).JSON(HealthResponse{
+			Status:   "error",
+			Version:  "1.0.0",
+			Phase:    "Phase 7: Academic & Executive Reporting Suite",
+			Database: "query_error",
+		})
 	}
 
 	return c.JSON(HealthResponse{
 		Status:    "ok",
 		Version:   "1.0.0",
-		Phase:     "Phase 1: Foundation & Core Infrastructure",
-		Database:  dbStatus,
+		Phase:     "Phase 7: Academic & Executive Reporting Suite",
+		Database:  "connected",
 		RoomCount: roomCount,
 	})
 }

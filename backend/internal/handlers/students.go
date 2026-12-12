@@ -13,16 +13,39 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
 )
 
-// GetStudents returns list of students filtered by room, grade, status or query
+// GetStudents returns list of students filtered by room, grade, status or query (scoped by RBAC)
 func GetStudents(c *fiber.Ctx) error {
+	currentUser := middleware.GetCurrentUser(c)
+	if currentUser == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+
 	roomID := c.Query("room_id")
 	gradeLevel := c.QueryInt("grade_level")
 	status := c.Query("status")
 	search := strings.TrimSpace(c.Query("search"))
 
 	query := database.DB.Model(&models.Student{}).Preload("Room")
+
+	// RBAC scoping: non-Academic/Admin users may only list students within their assigned rooms or courses
+	if !middleware.IsAcademicOrAbove(currentUser) {
+		if strings.EqualFold(currentUser.Role, "ADVISOR") {
+			query = query.Where("students.room_id IN (SELECT room_id FROM room_advisors WHERE user_id = ?)", currentUser.ID)
+		} else if strings.EqualFold(currentUser.Role, "DEPT_HEAD") && strings.TrimSpace(currentUser.Department) != "" {
+			query = query.Where(
+				"students.id IN (SELECT ce.student_id FROM course_enrollments ce JOIN courses c ON c.id = ce.course_id WHERE c.department = ? OR c.created_by_id = ? OR ce.course_id IN (SELECT course_id FROM course_teachers WHERE user_id = ?))",
+				currentUser.Department, currentUser.ID, currentUser.ID,
+			)
+		} else {
+			query = query.Where(
+				"(students.room_id IN (SELECT room_id FROM room_advisors WHERE user_id = ?) OR students.id IN (SELECT ce.student_id FROM course_enrollments ce JOIN courses c ON c.id = ce.course_id WHERE c.created_by_id = ? OR ce.course_id IN (SELECT course_id FROM course_teachers WHERE user_id = ?)))",
+				currentUser.ID, currentUser.ID, currentUser.ID,
+			)
+		}
+	}
 
 	if roomID != "" {
 		query = query.Where("students.room_id = ?", roomID)
@@ -35,14 +58,21 @@ func GetStudents(c *fiber.Ctx) error {
 	}
 
 	if search != "" {
-		searchPattern := "%" + search + "%"
+		searchPattern := "%" + escapeLikeWildcards(search) + "%"
 		query = query.Where("students.student_code ILIKE ? OR students.first_name ILIKE ? OR students.last_name ILIKE ? OR students.elective_group ILIKE ? OR students.language_group ILIKE ?",
 			searchPattern, searchPattern, searchPattern, searchPattern, searchPattern)
 	}
 
 	var students []models.Student
 	if err := query.Order("SPLIT_PART(students.room_id, '.', 1)::int asc, SPLIT_PART(students.room_id, '.', 2)::int asc, students.seat_no asc").Find(&students).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch students: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถโหลดรายชื่อนักเรียนได้", err)
+	}
+
+	// Hide 13-digit National ID PII from non-ADMIN/non-ACADEMIC users
+	if !middleware.IsAcademicOrAbove(currentUser) {
+		for i := range students {
+			students[i].NationalID = ""
+		}
 	}
 
 	return c.JSON(fiber.Map{
@@ -51,8 +81,13 @@ func GetStudents(c *fiber.Ctx) error {
 	})
 }
 
-// GetStudentByID retrieves student and their audit history
+// GetStudentByID retrieves student and their audit history (scoped by RBAC)
 func GetStudentByID(c *fiber.Ctx) error {
+	currentUser := middleware.GetCurrentUser(c)
+	if currentUser == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+
 	id := c.Params("id")
 	var student models.Student
 
@@ -68,7 +103,24 @@ func GetStudentByID(c *fiber.Ctx) error {
 	}
 
 	var logs []models.StudentAuditLog
-	database.DB.Where("student_id = ?", student.StudentCode).Order("changed_at desc").Find(&logs)
+	if !middleware.IsAcademicOrAbove(currentUser) {
+		// Verify access to this student via advisory room or taught course
+		var allowed int64
+		database.DB.Raw(
+			`SELECT COUNT(*) FROM students s WHERE s.id = ? AND (
+				s.room_id IN (SELECT room_id FROM room_advisors WHERE user_id = ?)
+				OR s.id IN (SELECT ce.student_id FROM course_enrollments ce JOIN courses c ON c.id = ce.course_id WHERE c.created_by_id = ? OR ce.course_id IN (SELECT course_id FROM course_teachers WHERE user_id = ?))
+			)`,
+			student.ID, currentUser.ID, currentUser.ID, currentUser.ID,
+		).Scan(&allowed)
+		if allowed == 0 && !(strings.EqualFold(currentUser.Role, "DEPT_HEAD") && strings.TrimSpace(currentUser.Department) != "") {
+			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{"error": "Forbidden: ท่านไม่มีสิทธิ์เข้าถึงข้อมูลนักเรียนรายนี้"})
+		}
+		student.NationalID = ""
+		logs = []models.StudentAuditLog{}
+	} else {
+		database.DB.Where("student_id = ?", student.StudentCode).Order("changed_at desc").Find(&logs)
+	}
 
 	return c.JSON(fiber.Map{
 		"student": student,
@@ -111,8 +163,19 @@ func UpdateStudentStatus(c *fiber.Ctx) error {
 		changedBy = fmt.Sprintf("%s (%s)", user.Name, user.Email)
 	}
 
+	// Validate Status against allowlist
+	if input.Status != "" {
+		input.Status = strings.ToUpper(strings.TrimSpace(input.Status))
+		switch input.Status {
+		case "ACTIVE", "TRANSFERRED", "RESIGNED", "GRADUATED", "SUSPENDED":
+		default:
+			return c.Status(400).JSON(fiber.Map{"error": "สถานะนักเรียนไม่ถูกต้อง"})
+		}
+	}
+
 	// Track changes
 	var logsToCreate []models.StudentAuditLog
+	oldRoomID := student.RoomID
 
 	if input.Status != "" && input.Status != student.Status {
 		logsToCreate = append(logsToCreate, models.StudentAuditLog{
@@ -170,12 +233,36 @@ func UpdateStudentStatus(c *fiber.Ctx) error {
 		student.ElectiveGroup = input.ElectiveGroup
 	}
 
-	if err := database.DB.Save(&student).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to update student: " + err.Error()})
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Save(&student).Error; err != nil {
+			return err
+		}
+		if len(logsToCreate) > 0 {
+			if err := tx.Create(&logsToCreate).Error; err != nil {
+				return err
+			}
+		}
+		if oldRoomID != "" && oldRoomID != student.RoomID {
+			if _, err := services.ReindexRoomSeatNumbersBySGS(tx, oldRoomID); err != nil {
+				return err
+			}
+		}
+		if input.RoomID != "" || input.Status != "" || input.SeatNo != nil {
+			if _, err := services.ReindexRoomSeatNumbersBySGS(tx, student.RoomID); err != nil {
+				return err
+			}
+			_ = tx.First(&student, "id = ?", student.ID).Error
+		}
+		if _, err := services.SyncStudentToActiveCourses(tx, student, true); err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถอัปเดตข้อมูลนักเรียนได้", err)
 	}
 
-	for _, log := range logsToCreate {
-		database.DB.Create(&log)
+	if !middleware.IsAcademicOrAbove(user) {
+		student.NationalID = ""
 	}
 
 	return c.JSON(fiber.Map{
@@ -190,6 +277,9 @@ func ImportStudents(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Please provide an Excel or CSV file"})
 	}
+	if fileHeader.Size > 5*1024*1024 {
+		return c.Status(400).JSON(fiber.Map{"error": "ขนาดไฟล์ต้องไม่เกิน 5 MB"})
+	}
 
 	file, err := fileHeader.Open()
 	if err != nil {
@@ -200,7 +290,7 @@ func ImportStudents(c *fiber.Ctx) error {
 	result, err := services.ParseAndImportStudents(file, fileHeader.Filename)
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{
-			"error": err.Error(),
+			"error": "ไม่สามารถนำเข้าข้อมูลนักเรียนได้ กรุณาตรวจสอบรูปแบบไฟล์",
 		})
 	}
 
@@ -217,6 +307,9 @@ func ImportAdvisors(c *fiber.Ctx) error {
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Please provide an Excel or CSV file"})
 	}
+	if fileHeader.Size > 5*1024*1024 {
+		return c.Status(400).JSON(fiber.Map{"error": "ขนาดไฟล์ต้องไม่เกิน 5 MB"})
+	}
 
 	file, err := fileHeader.Open()
 	if err != nil {
@@ -227,7 +320,7 @@ func ImportAdvisors(c *fiber.Ctx) error {
 	result, err := services.ParseAndImportAdvisors(file, fileHeader.Filename)
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{
-			"error": err.Error(),
+			"error": "ไม่สามารถนำเข้าข้อมูลครูที่ปรึกษาได้ กรุณาตรวจสอบรูปแบบไฟล์",
 		})
 	}
 
@@ -296,8 +389,8 @@ func GetStudentTemplateXlsx(c *fiber.Ctx) error {
 func GetAdvisorTemplate(c *fiber.Ctx) error {
 	// Prepend UTF-8 BOM so Microsoft Excel on Windows opens Thai text correctly
 	csvContent := "\xef\xbb\xbfห้อง,ชื่อครูที่ปรึกษาคนที่ 1,ห้อง,ชื่อครูที่ปรึกษาคนที่ 2,ห้อง,ชื่อครูที่ปรึกษาคนที่ 3\n" +
-		"4.1,นางประภาพรรณ คำรังษี,4.1,นางสาวศุภมาส จ้อยเชื้อ,4.1,\n" +
-		"4.2,นางสาวอนุรักษ์ สุขเหมือน,4.2,นายชญานิน พลอินต๊ะ,4.2,\n"
+		"4.1,ครูสมชาย ใจดี,4.1,ครูสมหญิง รักเรียน,4.1,\n" +
+		"4.2,ครูวิชัย มานะ,4.2,ครูนารี สุขใจ,4.2,\n"
 
 	c.Set("Content-Type", "text/csv; charset=utf-8")
 	c.Set("Content-Disposition", "attachment; filename=advisors_template.csv")
@@ -319,16 +412,16 @@ func GetAdvisorTemplateXlsx(c *fiber.Ctx) error {
 	}
 
 	f.SetCellValue(sheet, "A2", "4.1")
-	f.SetCellValue(sheet, "B2", "นางประภาพรรณ คำรังษี")
+	f.SetCellValue(sheet, "B2", "ครูสมชาย ใจดี")
 	f.SetCellValue(sheet, "C2", "4.1")
-	f.SetCellValue(sheet, "D2", "นางสาวศุภมาส จ้อยเชื้อ")
+	f.SetCellValue(sheet, "D2", "ครูสมหญิง รักเรียน")
 	f.SetCellValue(sheet, "E2", "4.1")
 	f.SetCellValue(sheet, "F2", "")
 
 	f.SetCellValue(sheet, "A3", "4.2")
-	f.SetCellValue(sheet, "B3", "นางสาวอนุรักษ์ สุขเหมือน")
+	f.SetCellValue(sheet, "B3", "ครูวิชัย มานะ")
 	f.SetCellValue(sheet, "C3", "4.2")
-	f.SetCellValue(sheet, "D3", "นายชญานิน พลอินต๊ะ")
+	f.SetCellValue(sheet, "D3", "ครูนารี สุขใจ")
 	f.SetCellValue(sheet, "E3", "4.2")
 	f.SetCellValue(sheet, "F3", "")
 
@@ -407,31 +500,60 @@ func CreateStudent(c *fiber.Ctx) error {
 		Status:        status,
 	}
 
-	if err := database.DB.Create(&student).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to create student: " + err.Error()})
-	}
+	var syncRes *services.SyncResult
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&student).Error; err != nil {
+			return err
+		}
+		if _, err := services.ReindexRoomSeatNumbersBySGS(tx, student.RoomID); err != nil {
+			return err
+		}
+		if err := tx.First(&student, "id = ?", student.ID).Error; err != nil {
+			return err
+		}
+		var syncErr error
+		syncRes, syncErr = services.SyncStudentToActiveCourses(tx, student, false)
+		if syncErr != nil {
+			return syncErr
+		}
 
-	user := middleware.GetCurrentUser(c)
-	changedBy := "admin"
-	if user != nil {
-		changedBy = fmt.Sprintf("%s (%s)", user.Name, user.Email)
-	}
+		user := middleware.GetCurrentUser(c)
+		changedBy := "admin"
+		if user != nil {
+			changedBy = fmt.Sprintf("%s (%s)", user.Name, user.Email)
+		}
 
-	// Audit Log
-	database.DB.Create(&models.StudentAuditLog{
-		ID:        uuid.New(),
-		StudentID: student.StudentCode,
-		Action:    "CREATE_STUDENT",
-		OldValue:  "-",
-		NewValue:  fmt.Sprintf("สร้างนักเรียนใหม่: %s %s %s (ห้อง %s เลขที่ %d)", student.Prefix, student.FirstName, student.LastName, student.RoomID, student.SeatNo),
-		ChangedBy: changedBy,
-		ChangedAt: time.Now(),
-	})
+		if err := tx.Create(&models.StudentAuditLog{
+			ID:        uuid.New(),
+			StudentID: student.StudentCode,
+			Action:    "CREATE_STUDENT",
+			OldValue:  "-",
+			NewValue:  fmt.Sprintf("สร้างนักเรียนใหม่: %s %s %s (ห้อง %s เลขที่ %d)", student.Prefix, student.FirstName, student.LastName, student.RoomID, student.SeatNo),
+			ChangedBy: changedBy,
+			ChangedAt: time.Now(),
+		}).Error; err != nil {
+			return err
+		}
+		return nil
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถเพิ่มข้อมูลนักเรียนได้", err)
+	}
 
 	return c.Status(201).JSON(fiber.Map{
 		"message": "เพิ่มข้อมูลนักเรียนสำเร็จ",
 		"student": student,
+		"sync":    syncRes,
 	})
+}
+
+// isValidStudentStatus checks if the provided status is in the supported allowlist.
+func isValidStudentStatus(status string) bool {
+	switch strings.ToUpper(strings.TrimSpace(status)) {
+	case "ACTIVE", "TRANSFERRED", "RESIGNED", "GRADUATED", "SUSPENDED":
+		return true
+	default:
+		return false
+	}
 }
 
 // UpdateStudent modifies an existing student's details
@@ -440,6 +562,20 @@ func UpdateStudent(c *fiber.Ctx) error {
 	var input CreateStudentInput
 	if err := c.BodyParser(&input); err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
+	}
+
+	newCode := strings.TrimSpace(input.StudentCode)
+	newRoomID := strings.TrimSpace(input.RoomID)
+	newStatus := strings.ToUpper(strings.TrimSpace(input.Status))
+	newFirstName := strings.TrimSpace(input.FirstName)
+	newLastName := strings.TrimSpace(input.LastName)
+	newPrefix := strings.TrimSpace(input.Prefix)
+	newNationalID := strings.TrimSpace(input.NationalID)
+	newLang := strings.TrimSpace(input.LanguageGroup)
+	newElective := strings.TrimSpace(input.ElectiveGroup)
+
+	if newStatus != "" && !isValidStudentStatus(newStatus) {
+		return c.Status(400).JSON(fiber.Map{"error": "สถานะนักเรียนไม่ถูกต้อง"})
 	}
 
 	var student models.Student
@@ -461,78 +597,186 @@ func UpdateStudent(c *fiber.Ctx) error {
 	}
 
 	var logs []models.StudentAuditLog
+	oldCode := student.StudentCode
+	oldRoomID := student.RoomID
+	codeChanged := false
+	roomChanged := false
+	prefixChanged := false
+	groupChanged := false
+	statusChanged := false
 
-	if input.RoomID != "" && input.RoomID != student.RoomID {
+	if newCode != "" && newCode != student.StudentCode {
+		codeChanged = true
+		student.StudentCode = newCode
+		logs = append(logs, models.StudentAuditLog{
+			ID:        uuid.New(),
+			StudentID: student.StudentCode,
+			Action:    "STUDENT_CODE_CHANGE",
+			OldValue:  oldCode,
+			NewValue:  newCode,
+			ChangedBy: changedBy,
+			ChangedAt: time.Now(),
+		})
+	}
+
+	if newRoomID != "" && newRoomID != student.RoomID {
 		logs = append(logs, models.StudentAuditLog{
 			ID:        uuid.New(),
 			StudentID: student.StudentCode,
 			Action:    "ROOM_CHANGE",
 			OldValue:  student.RoomID,
-			NewValue:  input.RoomID,
+			NewValue:  newRoomID,
 			ChangedBy: changedBy,
 			ChangedAt: time.Now(),
 		})
-		student.RoomID = input.RoomID
+		student.RoomID = newRoomID
+		roomChanged = true
 	}
 
 	if input.SeatNo > 0 && input.SeatNo != student.SeatNo {
 		student.SeatNo = input.SeatNo
 	}
 
-	if input.Status != "" && input.Status != student.Status {
+	if newStatus != "" && newStatus != student.Status {
 		logs = append(logs, models.StudentAuditLog{
 			ID:        uuid.New(),
 			StudentID: student.StudentCode,
 			Action:    "STATUS_CHANGE",
 			OldValue:  student.Status,
-			NewValue:  input.Status,
+			NewValue:  newStatus,
 			ChangedBy: changedBy,
 			ChangedAt: time.Now(),
 		})
-		student.Status = input.Status
+		student.Status = newStatus
+		statusChanged = true
 	}
 
-	if input.LanguageGroup != student.LanguageGroup {
+	if newLang != student.LanguageGroup {
 		logs = append(logs, models.StudentAuditLog{
 			ID:        uuid.New(),
 			StudentID: student.StudentCode,
 			Action:    "LANG_CHANGE",
 			OldValue:  student.LanguageGroup,
-			NewValue:  input.LanguageGroup,
+			NewValue:  newLang,
 			ChangedBy: changedBy,
 			ChangedAt: time.Now(),
 		})
-		student.LanguageGroup = input.LanguageGroup
+		student.LanguageGroup = newLang
+		groupChanged = true
 	}
 
-	if input.ElectiveGroup != student.ElectiveGroup {
-		student.ElectiveGroup = input.ElectiveGroup
+	if newElective != student.ElectiveGroup {
+		student.ElectiveGroup = newElective
+		groupChanged = true
 	}
 
-	if input.FirstName != "" {
-		student.FirstName = input.FirstName
+	if newFirstName != "" {
+		student.FirstName = newFirstName
 	}
-	if input.LastName != "" {
-		student.LastName = input.LastName
+	if newLastName != "" {
+		student.LastName = newLastName
 	}
-	if input.Prefix != "" {
-		student.Prefix = input.Prefix
+	if newPrefix != "" {
+		if newPrefix != student.Prefix {
+			prefixChanged = true
+		}
+		student.Prefix = newPrefix
 	}
-	if input.NationalID != "" {
-		student.NationalID = input.NationalID
+	if newNationalID != "" {
+		student.NationalID = newNationalID
 	}
 
-	if err := database.DB.Save(&student).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to update student: " + err.Error()})
-	}
+	var syncRes *services.SyncResult
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if codeChanged {
+			var dupCount int64
+			if err := tx.Model(&models.Student{}).
+				Where("student_code = ? AND id <> ?", newCode, student.ID).
+				Count(&dupCount).Error; err != nil {
+				return err
+			}
+			if dupCount > 0 {
+				return fiber.NewError(fiber.StatusConflict, fmt.Sprintf("รหัสนักเรียน %s มีอยู่ในระบบแล้ว", newCode))
+			}
+		}
 
-	if len(logs) > 0 {
-		database.DB.Create(&logs)
+		if roomChanged {
+			var room models.Room
+			if err := tx.Where("id = ?", student.RoomID).First(&room).Error; err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("ไม่พบห้องเรียน %s ในระบบ", student.RoomID))
+			}
+		}
+
+		if err := tx.Save(&student).Error; err != nil {
+			return err
+		}
+
+		if codeChanged {
+			if err := tx.Model(&models.StudentAuditLog{}).
+				Where("student_id = ?", oldCode).
+				Update("student_id", newCode).Error; err != nil {
+				return err
+			}
+		}
+
+		if len(logs) > 0 {
+			if err := tx.Create(&logs).Error; err != nil {
+				return err
+			}
+		}
+		if roomChanged && oldRoomID != "" {
+			if _, err := services.ReindexRoomSeatNumbersBySGS(tx, oldRoomID); err != nil {
+				return err
+			}
+		}
+		if roomChanged || prefixChanged || statusChanged || codeChanged {
+			if _, err := services.ReindexRoomSeatNumbersBySGS(tx, student.RoomID); err != nil {
+				return err
+			}
+			_ = tx.First(&student, "id = ?", student.ID).Error
+		}
+		var syncErr error
+		syncRes, syncErr = services.SyncStudentToActiveCourses(tx, student, roomChanged || groupChanged)
+		return syncErr
+	}); err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถแก้ไขข้อมูลนักเรียนได้", err)
 	}
 
 	return c.JSON(fiber.Map{
 		"message": "แก้ไขข้อมูลนักเรียนสำเร็จ",
 		"student": student,
+		"sync":    syncRes,
+	})
+}
+
+// ReindexStudentsSGS reindexes student seat numbers according to SGS order (Male+Code -> Female+Code)
+// and synchronizes enrollments across active-term courses.
+func ReindexStudentsSGS(c *fiber.Ctx) error {
+	var body struct {
+		RoomID string `json:"roomId"`
+	}
+	_ = c.BodyParser(&body)
+
+	var roomIDs []string
+	if trimmed := strings.TrimSpace(body.RoomID); trimmed != "" {
+		roomIDs = []string{trimmed}
+	}
+
+	var result *services.SyncResult
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var err error
+		result, err = services.ReindexAndSyncRooms(tx, roomIDs)
+		return err
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถจัดเรียงเลขที่และซิงค์รายวิชาได้", err)
+	}
+
+	return c.JSON(fiber.Map{
+		"message": "จัดเรียงเลขที่ตามเกณฑ์ SGS และซิงค์รายวิชาสำเร็จ",
+		"result":  result,
 	})
 }
 
@@ -569,7 +813,7 @@ func DeleteStudent(c *fiber.Ctx) error {
 	})
 
 	if err := database.DB.Delete(&student).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete student: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถลบข้อมูลนักเรียนได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -595,6 +839,9 @@ func BulkDeleteStudents(c *fiber.Ctx) error {
 	}
 
 	user := middleware.GetCurrentUser(c)
+	if !middleware.IsSuperAdmin(user) && len(input.StudentIDs) > 100 {
+		return c.Status(403).JSON(fiber.Map{"error": "การลบนักเรียนเกิน 100 คนต่อครั้งสงวนสิทธิ์สำหรับ SUPER_ADMIN เท่านั้น"})
+	}
 	changedBy := "admin"
 	if user != nil {
 		changedBy = fmt.Sprintf("%s (%s)", user.Name, user.Email)
@@ -606,6 +853,10 @@ func BulkDeleteStudents(c *fiber.Ctx) error {
 	}
 
 	tx := database.DB.Begin()
+	if tx.Error != nil {
+		return internalError(c, 500, "ไม่สามารถเริ่ม Transaction ได้", tx.Error)
+	}
+	defer tx.Rollback()
 
 	var uuids []uuid.UUID
 	var codes []string
@@ -628,34 +879,34 @@ func BulkDeleteStudents(c *fiber.Ctx) error {
 	}
 
 	if err := q.Find(&students).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to query students: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถค้นหาข้อมูลนักเรียนได้", err)
 	}
 
 	if len(students) == 0 {
-		tx.Rollback()
 		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบข้อมูลนักเรียนที่ต้องการลบ"})
 	}
 
 	targetStudentUUIDs := make([]uuid.UUID, len(students))
-	targetStudentCodes := make([]string, len(students))
 	for i, s := range students {
 		targetStudentUUIDs[i] = s.ID
-		targetStudentCodes[i] = s.StudentCode
 	}
 
-	// Cascade delete
-	tx.Exec("DELETE FROM student_audit_logs WHERE student_id IN (?)", targetStudentCodes)
-	tx.Exec("DELETE FROM student_scores WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs)
-	tx.Exec("DELETE FROM student_evaluations WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs)
-	tx.Exec("DELETE FROM course_enrollments WHERE student_id IN (?)", targetStudentUUIDs)
+	// Cascade delete scores/evaluations/enrollments while preserving audit logs
+	if err := tx.Exec("DELETE FROM student_scores WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถลบคะแนนของนักเรียนได้", err)
+	}
+	if err := tx.Exec("DELETE FROM student_evaluations WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถลบผลประเมินของนักเรียนได้", err)
+	}
+	if err := tx.Exec("DELETE FROM course_enrollments WHERE student_id IN (?)", targetStudentUUIDs).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถลบการลงทะเบียนเรียนของนักเรียนได้", err)
+	}
 
 	if err := tx.Where("id IN (?)", targetStudentUUIDs).Delete(&models.Student{}).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete students: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถลบข้อมูลนักเรียนได้", err)
 	}
 
-	tx.Create(&models.StudentAuditLog{
+	if err := tx.Create(&models.StudentAuditLog{
 		ID:        uuid.New(),
 		StudentID: "BULK_DELETE",
 		Action:    "BULK_DELETE_STUDENTS",
@@ -663,10 +914,12 @@ func BulkDeleteStudents(c *fiber.Ctx) error {
 		NewValue:  fmt.Sprintf("ลบข้อมูลนักเรียนแบบกลุ่ม (เหตุผล: %s)", reason),
 		ChangedBy: changedBy,
 		ChangedAt: time.Now(),
-	})
+	}).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถบันทึกประวัติการลบได้", err)
+	}
 
 	if err := tx.Commit().Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Transaction commit failed: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถยืนยันการลบข้อมูลได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -701,6 +954,7 @@ func DeleteStudentsByScope(c *fiber.Ctx) error {
 	}
 
 	tx := database.DB.Begin()
+	defer tx.Rollback()
 
 	var students []models.Student
 	q := tx.Model(&models.Student{})
@@ -709,29 +963,24 @@ func DeleteStudentsByScope(c *fiber.Ctx) error {
 	case "ALL":
 		// Delete all students
 	case "GRADE":
-		if input.Target == "" {
-			tx.Rollback()
-			return c.Status(400).JSON(fiber.Map{"error": "กรุณาระบุระดับชั้น (4, 5, หรือ 6)"})
+		if input.Target != "4" && input.Target != "5" && input.Target != "6" {
+			return c.Status(400).JSON(fiber.Map{"error": "กรุณาระบุระดับชั้นให้ถูกต้อง (4, 5, หรือ 6)"})
 		}
 		q = q.Where("room_id LIKE ?", input.Target+".%")
 	case "ROOM":
 		if input.Target == "" {
-			tx.Rollback()
 			return c.Status(400).JSON(fiber.Map{"error": "กรุณาระบุห้องเรียน (เช่น 4.1)"})
 		}
 		q = q.Where("room_id = ?", input.Target)
 	default:
-		tx.Rollback()
 		return c.Status(400).JSON(fiber.Map{"error": "ขอบเขตไม่ถูกต้อง (ต้องเป็น ALL, GRADE หรือ ROOM)"})
 	}
 
 	if err := q.Find(&students).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to query students: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถค้นหาข้อมูลนักเรียนได้", err)
 	}
 
 	if len(students) == 0 {
-		tx.Rollback()
 		return c.JSON(fiber.Map{
 			"message":      "ไม่พบนักเรียนในขอบเขตที่เลือก",
 			"deletedCount": 0,
@@ -745,15 +994,22 @@ func DeleteStudentsByScope(c *fiber.Ctx) error {
 		targetStudentCodes[i] = s.StudentCode
 	}
 
-	// Cascade delete
-	tx.Exec("DELETE FROM student_audit_logs WHERE student_id IN (?)", targetStudentCodes)
-	tx.Exec("DELETE FROM student_scores WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs)
-	tx.Exec("DELETE FROM student_evaluations WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs)
-	tx.Exec("DELETE FROM course_enrollments WHERE student_id IN (?)", targetStudentUUIDs)
+	// Cascade delete with error checks
+	if err := tx.Exec("DELETE FROM student_audit_logs WHERE student_id IN (?)", targetStudentCodes).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถลบประวัตินักเรียนได้", err)
+	}
+	if err := tx.Exec("DELETE FROM student_scores WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถลบคะแนนนักเรียนได้", err)
+	}
+	if err := tx.Exec("DELETE FROM student_evaluations WHERE enrollment_id IN (SELECT id FROM course_enrollments WHERE student_id IN (?))", targetStudentUUIDs).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถลบผลประเมินนักเรียนได้", err)
+	}
+	if err := tx.Exec("DELETE FROM course_enrollments WHERE student_id IN (?)", targetStudentUUIDs).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถลบการลงทะเบียนเรียนได้", err)
+	}
 
 	if err := tx.Where("id IN (?)", targetStudentUUIDs).Delete(&models.Student{}).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete students: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถลบข้อมูลนักเรียนได้", err)
 	}
 
 	scopeDesc := "ทั้งหมดในระบบ"
@@ -763,7 +1019,7 @@ func DeleteStudentsByScope(c *fiber.Ctx) error {
 		scopeDesc = fmt.Sprintf("ห้อง ม.%s", input.Target)
 	}
 
-	tx.Create(&models.StudentAuditLog{
+	if err := tx.Create(&models.StudentAuditLog{
 		ID:        uuid.New(),
 		StudentID: "SCOPE_DELETE",
 		Action:    "DELETE_BY_SCOPE",
@@ -771,10 +1027,12 @@ func DeleteStudentsByScope(c *fiber.Ctx) error {
 		NewValue:  fmt.Sprintf("ล้างข้อมูลนักเรียนตามขอบเขต (เหตุผล: %s)", reason),
 		ChangedBy: changedBy,
 		ChangedAt: time.Now(),
-	})
+	}).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถบันทึกประวัติการลบได้", err)
+	}
 
 	if err := tx.Commit().Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Transaction commit failed: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถยืนยันการลบข้อมูลได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -795,32 +1053,47 @@ type CreateAdvisorInput struct {
 func GetRoomAdvisors(c *fiber.Ctx) error {
 	var advisors []models.RoomAdvisor
 	if err := database.DB.Preload("Room").Preload("User").Order("SPLIT_PART(room_id, '.', 1)::int asc, SPLIT_PART(room_id, '.', 2)::int asc, advisor_order asc").Find(&advisors).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch room advisors: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถโหลดข้อมูลครูที่ปรึกษาได้", err)
 	}
 
-	// Also list all 45 rooms
+	// Also list all rooms
 	var rooms []models.Room
 	database.DB.Order("grade_level asc, room_number asc").Find(&rooms)
 
-	// Also list all registered users with TEACHER or ADVISOR role
+	// List registered users only for SUPER_ADMIN, ADMIN, or ACADEMIC to avoid leaking school-wide user directory
+	currentUser := middleware.GetCurrentUser(c)
+	isAcademicOrAbove := middleware.IsAcademicOrAbove(currentUser)
 	var teachers []models.User
-	database.DB.Order("name asc").Find(&teachers)
+	if isAcademicOrAbove {
+		database.DB.Order("name asc").Find(&teachers)
+	} else {
+		teachers = []models.User{}
+	}
 
-	// Group by room_id
+	// Group by room_id (strip email/role from non-Academic/Admin responses)
 	type AdvisorDTO struct {
 		ID     string `json:"id"`
 		Order  int    `json:"order"`
 		Name   string `json:"name"`
-		Email  string `json:"email"`
+		Email  string `json:"email,omitempty"`
 		UserID string `json:"userId"`
 	}
 	grouped := make(map[string][]AdvisorDTO)
-	for _, a := range advisors {
+	for i := range advisors {
+		a := &advisors[i]
+		email := ""
+		if isAcademicOrAbove {
+			email = a.User.Email
+		} else {
+			a.User.Email = ""
+			a.User.Role = ""
+			a.User.PasswordHash = ""
+		}
 		grouped[a.RoomID] = append(grouped[a.RoomID], AdvisorDTO{
 			ID:     a.ID.String(),
 			Order:  a.AdvisorOrder,
 			Name:   a.User.Name,
-			Email:  a.User.Email,
+			Email:  email,
 			UserID: a.UserID,
 		})
 	}
@@ -842,9 +1115,9 @@ func CreateOrAssignAdvisor(c *fiber.Ctx) error {
 
 	input.RoomID = strings.TrimSpace(input.RoomID)
 	input.Name = strings.TrimSpace(input.Name)
-	input.Email = strings.TrimSpace(input.Email)
+	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
 
-	if input.RoomID == "" || input.Name == "" {
+	if input.RoomID == "" || (input.UserID == "" && input.Name == "") {
 		return c.Status(400).JSON(fiber.Map{"error": "กรุณาระบุห้องเรียนและชื่อครูที่ปรึกษา"})
 	}
 
@@ -858,68 +1131,82 @@ func CreateOrAssignAdvisor(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "ไม่พบห้องเรียน " + input.RoomID})
 	}
 
-	// Find or create User
-	var user models.User
-	if input.UserID != "" {
-		database.DB.Where("id = ?", input.UserID).First(&user)
-	}
-	if user.ID == "" && input.Email != "" {
-		database.DB.Where("email = ?", input.Email).First(&user)
-	}
-	if user.ID == "" {
-		database.DB.Where("name = ?", input.Name).First(&user)
-	}
-	if user.ID == "" {
-		// Create new teacher user
-		email := input.Email
-		if email == "" {
-			email = fmt.Sprintf("teacher_%s@tn.ac.th", uuid.New().String()[:8])
+	currentUser := middleware.GetCurrentUser(c)
+	var resultAdvisor models.RoomAdvisor
+	var isUpdated bool
+
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		// Find or create User (NEVER overwrite existing user's Name or Email)
+		var user models.User
+		if input.UserID != "" {
+			tx.Where("id = ?", input.UserID).First(&user)
 		}
-		user = models.User{
-			ID:    uuid.New().String(),
-			Name:  input.Name,
-			Email: email,
-			Role:  "TEACHER",
+		if user.ID == "" && input.Email != "" {
+			tx.Where("email ILIKE ?", input.Email).First(&user)
 		}
-		database.DB.Create(&user)
-	} else if input.Name != "" && user.Name != input.Name {
-		user.Name = input.Name
-		database.DB.Save(&user)
+		if user.ID == "" && input.Name != "" {
+			tx.Where("name = ?", input.Name).First(&user)
+		}
+		if user.ID == "" {
+			email := input.Email
+			if email == "" {
+				email = fmt.Sprintf("teacher_%s@tn.ac.th", uuid.New().String()[:8])
+			}
+			user = models.User{
+				ID:    uuid.New().String(),
+				Name:  input.Name,
+				Email: email,
+				Role:  "TEACHER",
+			}
+			if err := tx.Create(&user).Error; err != nil {
+				return err
+			}
+		} else if strings.EqualFold(user.Role, "SUPER_ADMIN") && !middleware.IsSuperAdmin(currentUser) {
+			return fiber.NewError(fiber.StatusForbidden, "ไม่สามารถจัดการบัญชี SUPER_ADMIN ผ่านระบบครูที่ปรึกษาได้")
+		}
+
+		// Check if this room already has an advisor with this order
+		var existing models.RoomAdvisor
+		if err := tx.Where("room_id = ? AND advisor_order = ?", input.RoomID, input.AdvisorOrder).First(&existing).Error; err == nil {
+			existing.UserID = user.ID
+			if err := tx.Save(&existing).Error; err != nil {
+				return err
+			}
+			isUpdated = true
+			return tx.Preload("Room").Preload("User").First(&resultAdvisor, existing.ID).Error
+		}
+
+		advisor := models.RoomAdvisor{
+			ID:           uuid.New(),
+			RoomID:       input.RoomID,
+			UserID:       user.ID,
+			AdvisorOrder: input.AdvisorOrder,
+		}
+		if err := tx.Create(&advisor).Error; err != nil {
+			return err
+		}
+		return tx.Preload("Room").Preload("User").First(&resultAdvisor, advisor.ID).Error
+	})
+	if txErr != nil {
+		if fe, ok := txErr.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถบันทึกข้อมูลครูที่ปรึกษาได้", txErr)
 	}
 
-	// Check if this room already has an advisor with this order
-	var existing models.RoomAdvisor
-	if err := database.DB.Where("room_id = ? AND advisor_order = ?", input.RoomID, input.AdvisorOrder).First(&existing).Error; err == nil {
-		// Update existing assignment
-		existing.UserID = user.ID
-		database.DB.Save(&existing)
-		database.DB.Preload("Room").Preload("User").First(&existing, existing.ID)
+	if isUpdated {
 		return c.JSON(fiber.Map{
 			"message": "อัปเดตข้อมูลครูที่ปรึกษาสำเร็จ",
-			"advisor": existing,
+			"advisor": resultAdvisor,
 		})
 	}
-
-	// Create new RoomAdvisor assignment
-	advisor := models.RoomAdvisor{
-		ID:           uuid.New(),
-		RoomID:       input.RoomID,
-		UserID:       user.ID,
-		AdvisorOrder: input.AdvisorOrder,
-	}
-	if err := database.DB.Create(&advisor).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to create advisor: " + err.Error()})
-	}
-
-	database.DB.Preload("Room").Preload("User").First(&advisor, advisor.ID)
-
 	return c.Status(201).JSON(fiber.Map{
 		"message": "เพิ่มครูที่ปรึกษาประจำห้องสำเร็จ",
-		"advisor": advisor,
+		"advisor": resultAdvisor,
 	})
 }
 
-// UpdateAdvisor updates an existing room advisor assignment
+// UpdateAdvisor updates an existing room advisor assignment (mapping only; never mutates User Email/Name)
 func UpdateAdvisor(c *fiber.Ctx) error {
 	id := c.Params("id")
 	advID, err := uuid.Parse(id)
@@ -933,30 +1220,40 @@ func UpdateAdvisor(c *fiber.Ctx) error {
 	}
 
 	var advisor models.RoomAdvisor
-	if err := database.DB.Preload("User").Where("id = ?", advID).First(&advisor).Error; err != nil {
-		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบข้อมูลครูที่ปรึกษา"})
-	}
-
-	if input.RoomID != "" {
-		advisor.RoomID = input.RoomID
-	}
-	if input.AdvisorOrder >= 1 && input.AdvisorOrder <= 3 {
-		advisor.AdvisorOrder = input.AdvisorOrder
-	}
-
-	if input.Name != "" {
-		advisor.User.Name = input.Name
-		if input.Email != "" {
-			advisor.User.Email = input.Email
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("id = ?", advID).First(&advisor).Error; err != nil {
+			return fiber.NewError(404, "ไม่พบข้อมูลครูที่ปรึกษา")
 		}
-		database.DB.Save(&advisor.User)
-	}
 
-	if err := database.DB.Save(&advisor).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to update advisor: " + err.Error()})
-	}
+		if strings.TrimSpace(input.RoomID) != "" {
+			var room models.Room
+			if err := tx.Where("id = ?", strings.TrimSpace(input.RoomID)).First(&room).Error; err != nil {
+				return fiber.NewError(400, "ไม่พบห้องเรียน "+strings.TrimSpace(input.RoomID))
+			}
+			advisor.RoomID = room.ID
+		}
+		if input.AdvisorOrder >= 1 && input.AdvisorOrder <= 3 {
+			advisor.AdvisorOrder = input.AdvisorOrder
+		}
+		if strings.TrimSpace(input.UserID) != "" {
+			var targetUser models.User
+			if err := tx.Where("id = ?", strings.TrimSpace(input.UserID)).First(&targetUser).Error; err != nil {
+				return fiber.NewError(400, "ไม่พบข้อมูลผู้ใช้ที่ระบุ")
+			}
+			advisor.UserID = targetUser.ID
+		}
 
-	database.DB.Preload("Room").Preload("User").First(&advisor, advisor.ID)
+		if err := tx.Save(&advisor).Error; err != nil {
+			return err
+		}
+		return tx.Preload("Room").Preload("User").First(&advisor, advisor.ID).Error
+	})
+	if txErr != nil {
+		if fe, ok := txErr.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถแก้ไขข้อมูลครูที่ปรึกษาได้", txErr)
+	}
 
 	return c.JSON(fiber.Map{
 		"message": "แก้ไขข้อมูลครูที่ปรึกษาสำเร็จ",

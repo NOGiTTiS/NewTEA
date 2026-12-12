@@ -1,6 +1,8 @@
 package handlers
 
 import (
+	"encoding/json"
+	"strings"
 	"testing"
 	"time"
 
@@ -139,5 +141,75 @@ func TestUnlockRequestTransitions(t *testing.T) {
 	}
 	if ver.UnlockApprovedBy != approverName || ver.UnlockApprovedAt == nil {
 		t.Errorf("Unlock approver audit trail failed")
+	}
+}
+
+func TestSortRoomIDs(t *testing.T) {
+	rooms := []string{"6.16", "4.10", "4.2", "กิจกรรม", "4.1", "5.1"}
+	sortRoomIDs(rooms)
+
+	expected := []string{"4.1", "4.2", "4.10", "5.1", "6.16", "กิจกรรม"}
+	for i, want := range expected {
+		if rooms[i] != want {
+			t.Fatalf("rooms[%d] = %q; want %q (full: %v)", i, rooms[i], want, rooms)
+		}
+	}
+
+	// Empty and single-element slices must not panic
+	sortRoomIDs(nil)
+	sortRoomIDs([]string{})
+	sortRoomIDs([]string{""})
+}
+
+func TestResolveCourseRooms(t *testing.T) {
+	// Case 1: nil enrolledRooms & empty targetRooms -> non-nil empty slice that marshals to []
+	emptyRooms := resolveCourseRooms(nil, "")
+	if emptyRooms == nil || len(emptyRooms) != 0 {
+		t.Fatalf("expected non-nil empty slice, got %#v", emptyRooms)
+	}
+	b, err := json.Marshal(emptyRooms)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	if string(b) != "[]" {
+		t.Fatalf("expected JSON [], got %s", string(b))
+	}
+
+	// Case 2: nil enrolledRooms & valid targetRoomsJSON -> deduplicates and sorts naturally
+	fromTarget := resolveCourseRooms(nil, `["4.10", "4.2", "4.2", ""]`)
+	if len(fromTarget) != 2 || fromTarget[0] != "4.2" || fromTarget[1] != "4.10" {
+		t.Fatalf("expected [4.2 4.10], got %v", fromTarget)
+	}
+
+	// Case 3: non-empty enrolledRooms takes precedence over targetRoomsJSON
+	fromEnrolled := resolveCourseRooms([]string{"5.10", "5.2"}, `["4.1"]`)
+	if len(fromEnrolled) != 2 || fromEnrolled[0] != "5.2" || fromEnrolled[1] != "5.10" {
+		t.Fatalf("expected [5.2 5.10], got %v", fromEnrolled)
+	}
+}
+
+func TestAcademicOverviewCourseDTOJSONNonNullSlices(t *testing.T) {
+	dto := AcademicOverviewCourseDTO{
+		ID:            uuid.New(),
+		CourseCode:    "ว31101",
+		CourseName:    "วิทยาศาสตร์พื้นฐาน",
+		Teachers:      []string{},
+		Rooms:         resolveCourseRooms(nil, ""),
+		Verifications: []models.CourseVerification{},
+	}
+
+	payload, err := json.Marshal(dto)
+	if err != nil {
+		t.Fatalf("json.Marshal failed: %v", err)
+	}
+	raw := string(payload)
+	if strings.Contains(raw, `"rooms":null`) {
+		t.Fatalf("expected rooms not to be null in JSON: %s", raw)
+	}
+	if strings.Contains(raw, `"teachers":null`) {
+		t.Fatalf("expected teachers not to be null in JSON: %s", raw)
+	}
+	if strings.Contains(raw, `"verifications":null`) {
+		t.Fatalf("expected verifications not to be null in JSON: %s", raw)
 	}
 }

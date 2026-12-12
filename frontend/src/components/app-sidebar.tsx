@@ -20,14 +20,13 @@ import {
   LogOut,
   ChevronRight,
   ShieldCheck,
-  Sparkles,
   Sliders,
   PanelLeftClose,
   PanelLeftOpen,
-  ShieldAlert,
   ClipboardCheck,
   FileSpreadsheet,
-  DoorOpen
+  DoorOpen,
+  FlaskConical
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -49,15 +48,17 @@ export function AppSidebar() {
   const [isOpen, setIsOpen] = React.useState(false)
   const { isCollapsed, toggleCollapsed } = useSidebarStore()
   const { data: session } = useSession()
-  const { systemName, schoolName, siteLogo, siteCopyright } = useBrandingStore()
+  const { systemName, shortSystemName, schoolName, siteLogo, siteCopyright } = useBrandingStore()
 
-  const displaySystemName = (systemName && systemName.split(' - ')[0]) || 'NewTEA'
+  const displaySystemName = shortSystemName || 'NewTEA'
   const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
 
   // Close mobile sidebar on route change
-  React.useEffect(() => {
+  const [prevPathname, setPrevPathname] = React.useState(pathname)
+  if (prevPathname !== pathname) {
+    setPrevPathname(pathname)
     setIsOpen(false)
-  }, [pathname])
+  }
 
   // Global keyboard shortcut: Ctrl+B or Cmd+B to toggle sidebar
   React.useEffect(() => {
@@ -83,6 +84,9 @@ export function AppSidebar() {
 
   // Dynamic navigation groups based on authenticated user role
   const navGroups = React.useMemo<NavGroup[]>(() => {
+    const isSuperAdmin = userRole === 'SUPER_ADMIN'
+    const isAdminOrAbove = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
+
     // 1. Overview group (Everyone)
     const overviewGroup: NavGroup = {
       groupTitle: 'ภาพรวมระบบ',
@@ -98,8 +102,8 @@ export function AppSidebar() {
     // 2. Assessment group
     const assessmentItems: NavItem[] = []
 
-    // Show advisor dashboard for ADMIN, ACADEMIC, ADVISOR, or any logged in user
-    if (userRole === 'ADMIN' || userRole === 'ACADEMIC' || userRole === 'ADVISOR' || session?.user) {
+    // Show advisor dashboard for logged-in users
+    if (isAdminOrAbove || userRole === 'ACADEMIC' || userRole === 'ADVISOR' || session?.user) {
       assessmentItems.push({
         title: 'แดชบอร์ดครูที่ปรึกษา',
         href: '/advisor',
@@ -113,8 +117,8 @@ export function AppSidebar() {
       icon: BookOpen
     })
 
-    // Show Dept Head Verification for ADMIN and DEPT_HEAD
-    if (userRole === 'ADMIN' || userRole === 'DEPT_HEAD') {
+    // Show Dept Head Verification for SUPER_ADMIN, ADMIN, and DEPT_HEAD
+    if (isAdminOrAbove || userRole === 'DEPT_HEAD') {
       assessmentItems.push({
         title: 'ตรวจรับรองกลุ่มสาระฯ',
         href: '/dept-head',
@@ -122,8 +126,8 @@ export function AppSidebar() {
       })
     }
 
-    // Show Academic Overview for ADMIN and ACADEMIC
-    if (userRole === 'ADMIN' || userRole === 'ACADEMIC') {
+    // Show Academic Overview for SUPER_ADMIN, ADMIN, and ACADEMIC
+    if (isAdminOrAbove || userRole === 'ACADEMIC') {
       assessmentItems.push({
         title: 'ติดตามภาพรวมวิชาการ (TEA68)',
         href: '/academic',
@@ -136,57 +140,62 @@ export function AppSidebar() {
       items: assessmentItems
     }
 
-    // 3. Admin Groups
-    if (userRole === 'ADMIN') {
+    // 3. SuperAdmin / Admin Groups
+    if (isAdminOrAbove) {
+      const adminItems: NavItem[] = []
+      if (isSuperAdmin) {
+        adminItems.push({
+          title: 'จัดการผู้ใช้และสิทธิ์ (RBAC)',
+          href: '/admin/users',
+          icon: Users
+        })
+      }
+      adminItems.push(
+        {
+          title: 'บัญชีนักเรียน',
+          href: '/admin/students',
+          icon: GraduationCap
+        },
+        {
+          title: 'จัดการห้องเรียน',
+          href: '/admin/rooms',
+          icon: DoorOpen
+        },
+        {
+          title: 'ครูที่ปรึกษา',
+          href: '/admin/advisors',
+          icon: UserCheck
+        },
+        {
+          title: 'ปีการศึกษา & เดดไลน์',
+          href: '/admin/terms',
+          icon: CalendarDays
+        },
+        {
+          title: 'การตั้งค่าระบบ',
+          href: '/admin/settings',
+          icon: Sliders
+        },
+        {
+          title: 'ทดสอบระบบ / ล้างข้อมูล',
+          href: '/admin/testing',
+          icon: FlaskConical
+        }
+      )
+
       const adminGroup: NavGroup = {
-        groupTitle: 'การจัดการข้อมูลหลัก (Admin)',
-        items: [
-          {
-            title: 'จัดการผู้ใช้และสิทธิ์ (RBAC)',
-            href: '/admin/users',
-            icon: Users
-          },
-          {
-            title: 'บัญชีนักเรียน',
-            href: '/admin/students',
-            icon: GraduationCap
-          },
-          {
-            title: 'จัดการห้องเรียน',
-            href: '/admin/rooms',
-            icon: DoorOpen
-          },
-          {
-            title: 'ครูที่ปรึกษา',
-            href: '/admin/advisors',
-            icon: UserCheck
-          },
-          {
-            title: 'ปีการศึกษา & เดดไลน์',
-            href: '/admin/terms',
-            icon: CalendarDays
-          },
-          {
-            title: 'การตั้งค่าระบบ',
-            href: '/admin/settings',
-            icon: Sliders
-          }
-        ]
+        groupTitle: isSuperAdmin ? 'ผู้ดูแลระบบสูงสุด (Super Admin)' : 'การจัดการข้อมูลหลัก (Admin)',
+        items: adminItems
       }
       return [overviewGroup, adminGroup, assessmentGroup]
     }
 
-    // 4. Academic Affairs Groups
+    // 4. Academic Affairs Groups (without duplicating /academic from assessmentGroup)
     if (userRole === 'ACADEMIC') {
       const academicGroup: NavGroup = {
         groupTitle: 'งานฝ่ายวิชาการ',
         items: [
           {
-            title: 'ติดตามภาพรวมวิชาการ (TEA68)',
-            href: '/academic',
-            icon: FileSpreadsheet
-          },
-          {
             title: 'บัญชีนักเรียน',
             href: '/admin/students',
             icon: GraduationCap
@@ -195,6 +204,11 @@ export function AppSidebar() {
             title: 'ปีการศึกษา & เดดไลน์',
             href: '/admin/terms',
             icon: CalendarDays
+          },
+          {
+            title: 'ทดสอบระบบ / ล้างข้อมูล',
+            href: '/admin/testing',
+            icon: FlaskConical
           }
         ]
       }
@@ -378,14 +392,33 @@ export function AppSidebar() {
           <div className="flex flex-col items-center gap-2">
             <ThemeToggle compact={true} />
             {session?.user ? (
-              <button
-                type="button"
-                onClick={handleSignOut}
-                title={`ออกจากระบบ (${session.user.name})`}
-                className="w-10 h-10 flex items-center justify-center rounded-xl border border-border hover:bg-rose-500/10 hover:border-rose-500/30 text-muted-foreground hover:text-rose-600 transition-all cursor-pointer"
-              >
-                <LogOut className="w-4 h-4 shrink-0" />
-              </button>
+              <>
+                <Link
+                  href="/profile"
+                  title={`โปรไฟล์ของฉัน (${session.user.name})`}
+                  className={`w-10 h-10 flex items-center justify-center rounded-xl border transition-all overflow-hidden ${
+                    pathname === '/profile'
+                      ? 'border-brand-500 ring-2 ring-brand-500/20'
+                      : 'border-border hover:border-brand-500/50'
+                  }`}
+                >
+                  {session.user.image && (session.user.image.startsWith('https://') || session.user.image.startsWith('http://') || session.user.image.startsWith('/uploads/')) ? (
+                    <img src={session.user.image} alt={session.user.name || 'User'} className="w-full h-full object-cover" />
+                  ) : (
+                    <span className="w-full h-full bg-brand-500 text-white flex items-center justify-center font-bold text-xs">
+                      {session.user.name ? session.user.name.charAt(0).toUpperCase() : 'U'}
+                    </span>
+                  )}
+                </Link>
+                <button
+                  type="button"
+                  onClick={handleSignOut}
+                  title={`ออกจากระบบ (${session.user.name})`}
+                  className="w-10 h-10 flex items-center justify-center rounded-xl border border-border hover:bg-rose-500/10 hover:border-rose-500/30 text-muted-foreground hover:text-rose-600 transition-all cursor-pointer"
+                >
+                  <LogOut className="w-4 h-4 shrink-0" />
+                </button>
+              </>
             ) : (
               <Link
                 href="/login"
@@ -404,22 +437,41 @@ export function AppSidebar() {
             </div>
 
             {session?.user ? (
-              <div className="p-2 rounded-xl bg-muted/40 border border-border/70 flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-lg bg-brand-500 text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
-                    {session.user.name ? session.user.name.charAt(0) : 'U'}
-                  </div>
+              <div
+                className={`p-2 rounded-xl border flex items-center justify-between gap-2 transition-colors ${
+                  pathname === '/profile'
+                    ? 'bg-brand-50/70 dark:bg-brand-950/30 border-brand-300 dark:border-brand-700'
+                    : 'bg-muted/40 border-border/70'
+                }`}
+              >
+                <Link
+                  href="/profile"
+                  title="จัดการโปรไฟล์และรหัสผ่าน"
+                  className="flex items-center gap-2.5 min-w-0 flex-1 group"
+                >
+                  {session.user.image && (session.user.image.startsWith('https://') || session.user.image.startsWith('http://') || session.user.image.startsWith('/uploads/')) ? (
+                    <img
+                      src={session.user.image}
+                      alt={session.user.name || 'User'}
+                      className="w-8 h-8 rounded-lg object-cover border border-border shrink-0"
+                    />
+                  ) : (
+                    <div className="w-8 h-8 rounded-lg bg-brand-500 text-white flex items-center justify-center font-bold text-xs shadow-xs shrink-0">
+                      {session.user.name ? session.user.name.charAt(0).toUpperCase() : 'U'}
+                    </div>
+                  )}
                   <div className="min-w-0 flex-1">
-                    <div className="text-xs font-semibold text-foreground truncate">
+                    <div className="text-xs font-semibold text-foreground truncate group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
                       {session.user.name}
                     </div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-md bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
                         {userRole || 'TEACHER'}
                       </span>
+                      <span className="text-[10px] text-muted-foreground truncate">โปรไฟล์</span>
                     </div>
                   </div>
-                </div>
+                </Link>
 
                 <button
                   type="button"

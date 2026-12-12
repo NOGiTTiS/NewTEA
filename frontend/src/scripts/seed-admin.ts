@@ -1,5 +1,5 @@
-import { auth } from '../lib/auth'
 import { Pool } from 'pg'
+import { randomBytes, scryptSync } from 'crypto'
 
 const pool = new Pool({
   connectionString:
@@ -7,14 +7,24 @@ const pool = new Pool({
     'postgres://tea_user:tea_password@localhost:5432/tunorth-tea_db?sslmode=disable'
 })
 
+function hashScryptPassword(password: string): string {
+  const salt = randomBytes(16).toString('hex')
+  const key = scryptSync(password.normalize('NFKC'), salt, 64, {
+    N: 16384,
+    r: 16,
+    p: 1,
+    maxmem: 128 * 1024 * 1024
+  })
+  return `${salt}:${key.toString('hex')}`
+}
+
 async function seedAdmin() {
-  console.log('🚀 เริ่มต้นกระบวนการ Seed บัญชีผู้ดูแลระบบ (Admin Users)...')
+  console.log('🚀 เริ่มต้นกระบวนการ Seed บัญชีผู้ดูแลระบบสูงสุด (SUPER_ADMIN)...')
 
   try {
-    // 1. ตรวจสอบหรือสร้างบัญชี admin@tn.ac.th
-    const adminEmail = 'admin@tn.ac.th'
-    const adminPassword = 'Admin@2026'
-    const adminName = 'ผู้ดูแลระบบ NewTEA (Admin)'
+    const adminEmail = (process.env.INITIAL_ADMIN_EMAIL || 'admin@tn.ac.th').trim().toLowerCase()
+    const adminPassword = process.env.INITIAL_ADMIN_PASSWORD || ''
+    const adminName = 'ผู้ดูแลระบบสูงสุด NewTEA (Super Admin)'
 
     const checkAdmin = await pool.query(
       'SELECT id, email, role FROM "user" WHERE email = $1',
@@ -22,57 +32,38 @@ async function seedAdmin() {
     )
 
     if (checkAdmin.rows.length === 0) {
-      console.log(`⏳ กำลังสร้างบัญชี ${adminEmail} ผ่าน Better Auth...`)
-      await auth.api.signUpEmail({
-        body: {
-          name: adminName,
-          email: adminEmail,
-          password: adminPassword
-        }
-      })
-      console.log(`✅ สร้างบัญชี ${adminEmail} สำเร็จ`)
+      if (!adminPassword) {
+        throw new Error('กรุณากำหนด INITIAL_ADMIN_PASSWORD ใน environment variable ก่อนสร้างบัญชี SUPER_ADMIN')
+      }
+      const userId = crypto.randomUUID()
+      const accountId = crypto.randomUUID()
+      const passwordHash = hashScryptPassword(adminPassword)
+      const now = new Date()
+
+      await pool.query(
+        'INSERT INTO "user" (id, name, email, email_verified, role, department, created_at, updated_at) VALUES ($1, $2, $3, true, $4, $5, $6, $7)',
+        [userId, adminName, adminEmail, 'SUPER_ADMIN', 'ฝ่ายวิชาการ', now, now]
+      )
+      await pool.query(
+        'INSERT INTO "account" (id, user_id, account_id, provider_id, password, created_at, updated_at) VALUES ($1, $2, $3, $4, $5, $6, $7)',
+        [accountId, userId, userId, 'credential', passwordHash, now, now]
+      )
+      console.log(`✅ สร้างบัญชี SUPER_ADMIN (${adminEmail}) สำเร็จ`)
     } else {
-      console.log(`ℹ️ พบบัญชี ${adminEmail} ในระบบแล้ว`)
-    }
-
-    // อัปเดตสิทธิ์ admin@tn.ac.th ให้เป็น ADMIN
-    await pool.query('UPDATE "user" SET role = $1 WHERE email = $2', [
-      'ADMIN',
-      adminEmail
-    ])
-    console.log(`🛡️ กำหนดสิทธิ์ ADMIN ให้กับ ${adminEmail} เรียบร้อยแล้ว`)
-
-    // 2. อัปเดตสิทธิ์ sittigon.b@tn.ac.th ให้เป็น ADMIN หากมีบัญชีในระบบ
-    const teacherEmail = 'sittigon.b@tn.ac.th'
-    const checkTeacher = await pool.query(
-      'SELECT id, email, role FROM "user" WHERE email = $1',
-      [teacherEmail]
-    )
-
-    if (checkTeacher.rows.length > 0) {
       await pool.query('UPDATE "user" SET role = $1 WHERE email = $2', [
-        'ADMIN',
-        teacherEmail
+        'SUPER_ADMIN',
+        adminEmail
       ])
-      console.log(`🛡️ กำหนดสิทธิ์ ADMIN ให้กับ ${teacherEmail} เรียบร้อยแล้ว`)
+      console.log(`🛡️ อัปเดตสิทธิ์ SUPER_ADMIN ให้กับ ${adminEmail} เรียบร้อยแล้ว (คงรหัสผ่านเดิม)`)
     }
 
-    // 3. แสดงรายการผู้ดูแลระบบทั้งหมดในฐานข้อมูล
-    console.log('\n📋 รายชื่อผู้ดูแลระบบ (ADMIN) ทั้งหมดในระบบปัจจุบัน:')
-    const allAdmins = await pool.query(
+    const allSuperAdmins = await pool.query(
       'SELECT id, email, name, role FROM "user" WHERE role = $1 ORDER BY name',
-      ['ADMIN']
+      ['SUPER_ADMIN']
     )
-    console.table(allAdmins.rows)
-
-    console.log('\n✨ ข้อมูลสำหรับการเข้าสู่ระบบ:')
-    console.log('----------------------------------------------------')
-    console.log(`• อีเมล (Email):     ${adminEmail}`)
-    console.log(`• รหัสผ่าน (Password): ${adminPassword}`)
-    console.log('• URL เข้าสู่ระบบ:    http://localhost:3000/login')
-    console.log('----------------------------------------------------')
+    console.table(allSuperAdmins.rows)
   } catch (error) {
-    console.error('❌ เกิดข้อผิดพลาดในการ Seed บัญชีผู้ดูแลระบบ:', error)
+    console.error('❌ เกิดข้อผิดพลาดในการ Seed บัญชีผู้ดูแลระบบสูงสุด:', error)
     process.exit(1)
   } finally {
     await pool.end()

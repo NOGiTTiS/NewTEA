@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -19,20 +20,38 @@ import (
 	"gorm.io/gorm/clause"
 )
 
-type ImportResult struct {
-	TotalProcessed int      `json:"totalProcessed"`
-	CreatedCount   int      `json:"createdCount"`
-	UpdatedCount   int      `json:"updatedCount"`
-	Errors         []string `json:"errors"`
+type GeneratedUserCredential struct {
+	Name              string `json:"name"`
+	Email             string `json:"email"`
+	TemporaryPassword string `json:"temporaryPassword"`
 }
 
-// ParseAndImportStudents handles both CSV and Excel (.xlsx) file uploads
-func ParseAndImportStudents(reader io.Reader, filename string) (*ImportResult, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
-	var rows [][]string
+type ImportResult struct {
+	TotalProcessed       int                       `json:"totalProcessed"`
+	CreatedCount         int                       `json:"createdCount"`
+	UpdatedCount         int                       `json:"updatedCount"`
+	Errors               []string                  `json:"errors"`
+	GeneratedCredentials []GeneratedUserCredential `json:"generatedCredentials,omitempty"`
+	Sync                 *SyncResult               `json:"sync,omitempty"`
+}
 
-	if ext == ".xlsx" || ext == ".xls" {
-		f, err := excelize.OpenReader(reader)
+var validRoomPattern = regexp.MustCompile(`^[4-6]\.[1-9]\d?$`)
+
+const (
+	maxImportRows     = 10000
+	maxUserImportRows = 500
+)
+
+func readTabularFile(reader io.Reader, filename string) ([][]string, error) {
+	ext := strings.ToLower(filepath.Ext(filename))
+	if ext == ".xls" {
+		return nil, fmt.Errorf("ไม่รองรับไฟล์ .xls แบบเก่า กรุณาบันทึกเป็น .xlsx หรือ .csv (UTF-8)")
+	}
+	if ext == ".xlsx" {
+		f, err := excelize.OpenReader(reader, excelize.Options{
+			UnzipSizeLimit:    20 << 20, // 20MB uncompressed limit (zip-bomb defense)
+			UnzipXMLSizeLimit: 10 << 20, // 10MB per XML sheet
+		})
 		if err != nil {
 			return nil, fmt.Errorf("failed to read excel file: %w", err)
 		}
@@ -42,22 +61,33 @@ func ParseAndImportStudents(reader io.Reader, filename string) (*ImportResult, e
 		if len(sheets) == 0 {
 			return nil, fmt.Errorf("excel file has no sheets")
 		}
-		rows, err = f.GetRows(sheets[0])
+		rows, err := f.GetRows(sheets[0])
 		if err != nil {
 			return nil, fmt.Errorf("failed to get rows from excel: %w", err)
 		}
-	} else {
-		csvReader := csv.NewReader(reader)
-		csvReader.FieldsPerRecord = -1 // Allow variable number of fields
-		var err error
-		rows, err = csvReader.ReadAll()
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse csv file: %w", err)
-		}
+		return rows, nil
+	}
+	csvReader := csv.NewReader(reader)
+	csvReader.FieldsPerRecord = -1
+	rows, err := csvReader.ReadAll()
+	if err != nil {
+		return nil, fmt.Errorf("failed to parse csv file: %w", err)
+	}
+	return rows, nil
+}
+
+// ParseAndImportStudents handles both CSV and Excel (.xlsx) file uploads
+func ParseAndImportStudents(reader io.Reader, filename string) (*ImportResult, error) {
+	rows, err := readTabularFile(reader, filename)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(rows) < 2 {
 		return nil, fmt.Errorf("file must contain a header row and at least one data row")
+	}
+	if len(rows) > maxImportRows+1 {
+		return nil, fmt.Errorf("จำนวนแถวเกินขีดจำกัด (%d แถว)", maxImportRows)
 	}
 
 	headerMap := mapHeaderIndices(rows[0])
@@ -65,7 +95,9 @@ func ParseAndImportStudents(reader io.Reader, filename string) (*ImportResult, e
 		Errors: make([]string, 0),
 	}
 
-	err := database.DB.Transaction(func(tx *gorm.DB) error {
+	roomSeatCounters := make(map[string]int)
+	affectedRooms := make(map[string]bool)
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		for i := 1; i < len(rows); i++ {
 			row := rows[i]
 			if len(row) == 0 || isRowEmpty(row) {
@@ -82,34 +114,52 @@ func ParseAndImportStudents(reader io.Reader, filename string) (*ImportResult, e
 			firstName := getColumnValue(row, headerMap, "first_name", "ชื่อ", "name")
 			lastName := getColumnValue(row, headerMap, "last_name", "สกุล", "นามสกุล", "surname")
 			prefix := getColumnValue(row, headerMap, "prefix", "คำนำหน้า", "คำนำหน้านาม")
-			roomID := getColumnValue(row, headerMap, "room", "room_id", "ห้อง", "ห้องเรียน", "ชั้น")
-			roomID = cleanRoomID(roomID)
+			rawRoom := getColumnValue(row, headerMap, "room", "room_id", "ห้อง", "ห้องเรียน", "ชั้น")
+			roomID := cleanRoomID(rawRoom)
+			if roomID == "" || !validRoomPattern.MatchString(roomID) {
+				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: รูปแบบห้องเรียนไม่ถูกต้อง (%s)", i+1, rawRoom))
+				continue
+			}
 
 			seatNoStr := getColumnValue(row, headerMap, "seat_no", "เลขที่", "seat")
 			seatNo, _ := strconv.Atoi(seatNoStr)
-			if seatNo == 0 {
-				seatNo = i // Fallback to row index if seat is omitted
+			roomSeatCounters[roomID]++
+			if seatNo <= 0 {
+				seatNo = roomSeatCounters[roomID]
+			} else if seatNo > roomSeatCounters[roomID] {
+				roomSeatCounters[roomID] = seatNo
 			}
 
 			nationalID := getColumnValue(row, headerMap, "national_id", "เลขประชาชน", "เลขบัตรประชาชน")
 			langGroup := getColumnValue(row, headerMap, "language_group", "ภาษาที่3", "ภาษา", "lang")
 			electiveGroup := getColumnValue(row, headerMap, "elective_group", "วิชาเลือก", "elective")
-			status := getColumnValue(row, headerMap, "status", "สถานะ")
+			status := strings.ToUpper(strings.TrimSpace(getColumnValue(row, headerMap, "status", "สถานะ")))
 			if status == "" {
 				status = "ACTIVE"
 			}
+			switch status {
+			case "ACTIVE", "TRANSFERRED", "RESIGNED", "GRADUATED", "SUSPENDED":
+			default:
+				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: สถานะไม่ถูกต้อง (%s)", i+1, status))
+				continue
+			}
+
+			spName := fmt.Sprintf("sp_student_%d", i)
+			if spErr := tx.SavePoint(spName).Error; spErr != nil {
+				return spErr
+			}
 
 			// Ensure room exists
-			if roomID != "" {
-				var room models.Room
-				if err := tx.FirstOrCreate(&room, models.Room{
-					ID:         roomID,
-					GradeLevel: extractGradeLevel(roomID),
-					RoomNumber: extractRoomNumber(roomID),
-				}).Error; err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้าง/ค้นหาห้อง %s ได้", i+1, roomID))
-					continue
-				}
+			var room models.Room
+			if err := tx.FirstOrCreate(&room, models.Room{
+				ID:         roomID,
+				GradeLevel: extractGradeLevel(roomID),
+				RoomNumber: extractRoomNumber(roomID),
+			}).Error; err != nil {
+				_ = tx.RollbackTo(spName).Error
+				_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้าง/ค้นหาห้อง %s ได้", i+1, roomID))
+				continue
 			}
 
 			var existing models.Student
@@ -130,28 +180,62 @@ func ParseAndImportStudents(reader io.Reader, filename string) (*ImportResult, e
 					Status:        status,
 				}
 				if err := tx.Create(&newStudent).Error; err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: บันทึกข้อมูลไม่สำเร็จ: %v", i+1, err))
+					_ = tx.RollbackTo(spName).Error
+					_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: บันทึกข้อมูลไม่สำเร็จ", i+1))
 					continue
 				}
+				_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+				affectedRooms[roomID] = true
 				result.CreatedCount++
 			} else if findErr == nil {
-				existing.NationalID = nationalID
-				existing.Prefix = prefix
-				existing.FirstName = firstName
-				existing.LastName = lastName
+				if nationalID != "" {
+					existing.NationalID = nationalID
+				}
+				if prefix != "" {
+					existing.Prefix = prefix
+				}
+				if firstName != "" {
+					existing.FirstName = firstName
+				}
+				if lastName != "" {
+					existing.LastName = lastName
+				}
 				existing.RoomID = roomID
 				existing.SeatNo = seatNo
-				existing.LanguageGroup = langGroup
-				existing.ElectiveGroup = electiveGroup
+				if langGroup != "" {
+					existing.LanguageGroup = langGroup
+				}
+				if electiveGroup != "" {
+					existing.ElectiveGroup = electiveGroup
+				}
 				existing.Status = status
 				if err := tx.Save(&existing).Error; err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: อัปเดตข้อมูลไม่สำเร็จ: %v", i+1, err))
+					_ = tx.RollbackTo(spName).Error
+					_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: อัปเดตข้อมูลไม่สำเร็จ", i+1))
 					continue
 				}
+				_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+				affectedRooms[roomID] = true
 				result.UpdatedCount++
 			} else {
-				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ข้อผิดพลาดฐานข้อมูล: %v", i+1, findErr))
+				_ = tx.RollbackTo(spName).Error
+				_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ข้อผิดพลาดฐานข้อมูล", i+1))
 			}
+		}
+
+		if len(affectedRooms) > 0 {
+			roomList := make([]string, 0, len(affectedRooms))
+			for r := range affectedRooms {
+				roomList = append(roomList, r)
+			}
+			syncRes, syncErr := ReindexAndSyncRooms(tx, roomList)
+			if syncErr != nil {
+				return syncErr
+			}
+			result.Sync = syncRes
 		}
 		return nil
 	})
@@ -162,44 +246,23 @@ func ParseAndImportStudents(reader io.Reader, filename string) (*ImportResult, e
 // ParseAndImportAdvisors parses room advisors from CSV/Excel
 // Supports format: Room, Advisor 1, Room, Advisor 2, Room, Advisor 3
 func ParseAndImportAdvisors(reader io.Reader, filename string) (*ImportResult, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
-	var rows [][]string
-
-	if ext == ".xlsx" || ext == ".xls" {
-		f, err := excelize.OpenReader(reader)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read excel file: %w", err)
-		}
-		defer f.Close()
-
-		sheets := f.GetSheetList()
-		if len(sheets) == 0 {
-			return nil, fmt.Errorf("excel file has no sheets")
-		}
-		rows, err = f.GetRows(sheets[0])
-		if err != nil {
-			return nil, fmt.Errorf("failed to get rows from excel: %w", err)
-		}
-	} else {
-		csvReader := csv.NewReader(reader)
-		csvReader.FieldsPerRecord = -1
-		var err error
-		rows, err = csvReader.ReadAll()
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse csv file: %w", err)
-		}
+	rows, err := readTabularFile(reader, filename)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(rows) < 2 {
 		return nil, fmt.Errorf("file must contain a header row and at least one data row")
+	}
+	if len(rows) > maxImportRows+1 {
+		return nil, fmt.Errorf("จำนวนแถวเกินขีดจำกัด (%d แถว)", maxImportRows)
 	}
 
 	result := &ImportResult{
 		Errors: make([]string, 0),
 	}
 
-	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		// Clear existing advisors or update them
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
 		for i := 1; i < len(rows); i++ {
 			row := rows[i]
 			if len(row) == 0 || isRowEmpty(row) {
@@ -207,187 +270,207 @@ func ParseAndImportAdvisors(reader io.Reader, filename string) (*ImportResult, e
 			}
 			result.TotalProcessed++
 
-			// Handle TUNorth format:
-			// Col 0: Room, Col 1: Advisor 1, Col 2: Room, Col 3: Advisor 2, Col 4: Room, Col 5: Advisor 3
 			roomID := cleanRoomID(row[0])
-			if roomID == "" {
+			if roomID == "" || !validRoomPattern.MatchString(roomID) {
+				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: รูปแบบห้องเรียนไม่ถูกต้อง (%s)", i+1, row[0]))
 				continue
 			}
 
-			// Ensure room exists
 			var room models.Room
-			tx.FirstOrCreate(&room, models.Room{
+			if err := tx.FirstOrCreate(&room, models.Room{
 				ID:         roomID,
 				GradeLevel: extractGradeLevel(roomID),
 				RoomNumber: extractRoomNumber(roomID),
-			})
+			}).Error; err != nil {
+				return err
+			}
 
-			// Remove existing advisors for this room in current import to re-sync
-			tx.Where("room_id = ?", roomID).Delete(&models.RoomAdvisor{})
+			if err := tx.Where("room_id = ?", roomID).Delete(&models.RoomAdvisor{}).Error; err != nil {
+				return err
+			}
 
-			// Loop through pairs of advisor columns
 			advisorCols := []int{1, 3, 5}
 			order := 1
 			for _, colIdx := range advisorCols {
 				if colIdx < len(row) {
 					advisorName := strings.TrimSpace(row[colIdx])
 					if advisorName != "" {
-						// Find or create Teacher user
-						teacherUser := findOrCreateTeacher(tx, advisorName)
+						teacherUser, tErr := findOrCreateTeacher(tx, advisorName)
+						if tErr != nil {
+							result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้างข้อมูลครู %s ได้", i+1, advisorName))
+							continue
+						}
 						advisor := models.RoomAdvisor{
 							ID:           uuid.New(),
 							RoomID:       roomID,
 							UserID:       teacherUser.ID,
 							AdvisorOrder: order,
 						}
-						if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&advisor).Error; err == nil {
-							result.CreatedCount++
+						if err := tx.Clauses(clause.OnConflict{DoNothing: true}).Create(&advisor).Error; err != nil {
+							return err
 						}
+						result.CreatedCount++
 						order++
 					}
 				}
 			}
 		}
+
 		return nil
 	})
 
 	return result, err
 }
 
+type preparedUserImport struct {
+	rowNum       int
+	name         string
+	email        string
+	department   string
+	roleRaw      string
+	role         string
+	passwordHash string
+	tempPassword string
+}
+
 // ParseAndImportUsers parses and imports users (teachers, staff, admins) from CSV or Excel (.xlsx)
 func ParseAndImportUsers(reader io.Reader, filename string) (*ImportResult, error) {
-	ext := strings.ToLower(filepath.Ext(filename))
-	var rows [][]string
-
-	if ext == ".xlsx" || ext == ".xls" {
-		f, err := excelize.OpenReader(reader)
-		if err != nil {
-			return nil, fmt.Errorf("failed to read excel file: %w", err)
-		}
-		defer f.Close()
-
-		sheets := f.GetSheetList()
-		if len(sheets) == 0 {
-			return nil, fmt.Errorf("excel file has no sheets")
-		}
-		rows, err = f.GetRows(sheets[0])
-		if err != nil {
-			return nil, fmt.Errorf("failed to get rows from excel: %w", err)
-		}
-	} else {
-		csvReader := csv.NewReader(reader)
-		csvReader.FieldsPerRecord = -1
-		var err error
-		rows, err = csvReader.ReadAll()
-		if err != nil {
-			return nil, fmt.Errorf("failed to parse csv file: %w", err)
-		}
+	rows, err := readTabularFile(reader, filename)
+	if err != nil {
+		return nil, err
 	}
 
 	if len(rows) < 2 {
 		return nil, fmt.Errorf("file must contain a header row and at least one data row")
 	}
+	if len(rows) > maxUserImportRows+1 {
+		return nil, fmt.Errorf("การนำเข้าบัญชีผู้ใช้จำกัดสูงสุด %d แถวต่อครั้ง", maxUserImportRows)
+	}
 
 	headerMap := mapHeaderIndices(rows[0])
 	result := &ImportResult{
-		Errors: make([]string, 0),
+		Errors:               make([]string, 0),
+		GeneratedCredentials: make([]GeneratedUserCredential, 0),
 	}
 
-	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		for i := 1; i < len(rows); i++ {
-			row := rows[i]
-			if len(row) == 0 || isRowEmpty(row) {
-				continue
+	// Pre-validate and hash passwords OUTSIDE the DB transaction so DB connections aren't held during scrypt
+	prepared := make([]preparedUserImport, 0, len(rows)-1)
+	for i := 1; i < len(rows); i++ {
+		row := rows[i]
+		if len(row) == 0 || isRowEmpty(row) {
+			continue
+		}
+		result.TotalProcessed++
+
+		name := getColumnValue(row, headerMap, "name", "ชื่อ-สกุล", "ชื่อ นามสกุล", "ชื่อ-นามสกุล", "ชื่อสกุล", "ชื่อ", "fullname")
+		if name == "" {
+			firstName := getColumnValue(row, headerMap, "first_name", "firstname")
+			lastName := getColumnValue(row, headerMap, "last_name", "lastname", "surname")
+			if firstName != "" || lastName != "" {
+				name = strings.TrimSpace(firstName + " " + lastName)
 			}
-			result.TotalProcessed++
+		}
 
-			name := getColumnValue(row, headerMap, "name", "ชื่อ-สกุล", "ชื่อ นามสกุล", "ชื่อ-นามสกุล", "ชื่อสกุล", "ชื่อ", "fullname")
-			if name == "" {
-				firstName := getColumnValue(row, headerMap, "first_name", "firstname")
-				lastName := getColumnValue(row, headerMap, "last_name", "lastname", "surname")
-				if firstName != "" || lastName != "" {
-					name = strings.TrimSpace(firstName + " " + lastName)
-				}
-			}
+		email := strings.ToLower(getColumnValue(row, headerMap, "email", "อีเมล", "e-mail", "mail"))
+		department := getColumnValue(row, headerMap, "department", "กลุ่มสาระ", "กลุ่มสาระฯ", "กลุ่มสาระการเรียนรู้", "สาระการเรียนรู้", "กลุ่มสาระฯ/แผนก", "แผนก")
+		roleRaw := strings.ToUpper(getColumnValue(row, headerMap, "role", "สิทธิ์", "บทบาท", "ตำแหน่ง", "สถานะ"))
+		password := getColumnValue(row, headerMap, "password", "รหัสผ่าน", "pass")
 
-			email := strings.ToLower(getColumnValue(row, headerMap, "email", "อีเมล", "e-mail", "mail"))
-			department := getColumnValue(row, headerMap, "department", "กลุ่มสาระ", "กลุ่มสาระฯ", "กลุ่มสาระการเรียนรู้", "สาระการเรียนรู้", "กลุ่มสาระฯ/แผนก", "แผนก")
-			roleRaw := strings.ToUpper(getColumnValue(row, headerMap, "role", "สิทธิ์", "บทบาท", "ตำแหน่ง", "สถานะ"))
-			password := getColumnValue(row, headerMap, "password", "รหัสผ่าน", "pass")
+		if name == "" {
+			result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่พบชื่อ-นามสกุล", i+1))
+			continue
+		}
 
-			if name == "" {
-				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่พบชื่อ-นามสกุล", i+1))
-				continue
-			}
+		if email == "" || !strings.Contains(email, "@") {
+			result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: อีเมลไม่ถูกต้อง (%s)", i+1, email))
+			continue
+		}
 
-			if email == "" || !strings.Contains(email, "@") {
-				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: อีเมลไม่ถูกต้อง (%s)", i+1, email))
-				continue
-			}
-
-			// Normalize role
-			role := "TEACHER"
-			switch roleRaw {
-			case "ADMIN", "ผู้ดูแลระบบ", "แอดมิน":
-				role = "ADMIN"
-			case "ACADEMIC", "ฝ่ายวิชาการ", "งานวัดผล", "วิชาการ":
-				role = "ACADEMIC"
-			case "DEPT_HEAD", "หัวหน้ากลุ่มสาระ", "หัวหน้ากลุ่มสาระฯ", "หัวหน้ากลุ่มสาระการเรียนรู้":
-				role = "DEPT_HEAD"
-			case "ADVISOR", "ครูที่ปรึกษา":
-				role = "ADVISOR"
-			case "TEACHER", "ครู", "ครูผู้สอน", "อาจารย์":
-				role = "TEACHER"
-			default:
-				if roleRaw != "" {
-					for _, vr := range []string{"ADMIN", "ACADEMIC", "DEPT_HEAD", "TEACHER", "ADVISOR"} {
-						if roleRaw == vr {
-							role = vr
-							break
-						}
+		role := "TEACHER"
+		switch roleRaw {
+		case "SUPER_ADMIN", "ผู้ดูแลระบบสูงสุด":
+			result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่อนุญาตให้นำเข้าบัญชี SUPER_ADMIN ผ่านไฟล์", i+1))
+			continue
+		case "ADMIN", "ผู้ดูแลระบบ", "แอดมิน":
+			role = "ADMIN"
+		case "ACADEMIC", "ฝ่ายวิชาการ", "งานวัดผล", "วิชาการ":
+			role = "ACADEMIC"
+		case "DEPT_HEAD", "หัวหน้ากลุ่มสาระ", "หัวหน้ากลุ่มสาระฯ", "หัวหน้ากลุ่มสาระการเรียนรู้":
+			role = "DEPT_HEAD"
+		case "ADVISOR", "ครูที่ปรึกษา":
+			role = "ADVISOR"
+		case "TEACHER", "ครู", "ครูผู้สอน", "อาจารย์":
+			role = "TEACHER"
+		default:
+			if roleRaw != "" {
+				for _, vr := range []string{"ADMIN", "ACADEMIC", "DEPT_HEAD", "TEACHER", "ADVISOR"} {
+					if roleRaw == vr {
+						role = vr
+						break
 					}
 				}
 			}
+		}
 
-			if password == "" {
-				password = "Tunorth@2026"
+		tempPwd := ""
+		if password == "" {
+			var genErr error
+			tempPwd, genErr = utils.GenerateRandomPassword(12)
+			if genErr != nil {
+				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสุ่มรหัสผ่านชั่วคราวได้", i+1))
+				continue
+			}
+			password = tempPwd
+		} else if len(password) < 8 || len(password) > 128 {
+			result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: รหัสผ่านต้องมีความยาว 8 ถึง 128 ตัวอักษร", i+1))
+			continue
+		}
+
+		hash, err := utils.HashPassword(password)
+		if err != nil {
+			result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถเข้ารหัสรหัสผ่านได้", i+1))
+			continue
+		}
+
+		prepared = append(prepared, preparedUserImport{
+			rowNum:       i + 1,
+			name:         name,
+			email:        email,
+			department:   department,
+			roleRaw:      roleRaw,
+			role:         role,
+			passwordHash: hash,
+			tempPassword: tempPwd,
+		})
+	}
+
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		for idx, item := range prepared {
+			spName := fmt.Sprintf("sp_user_%d", idx)
+			if spErr := tx.SavePoint(spName).Error; spErr != nil {
+				return spErr
 			}
 
 			var existing models.User
-			findErr := tx.Where("LOWER(email) = ?", email).First(&existing).Error
+			findErr := tx.Where("LOWER(email) = ?", item.email).First(&existing).Error
 
 			if findErr == gorm.ErrRecordNotFound {
-				// Check if user was previously auto-created by name (e.g. from advisor import)
-				var nameMatch models.User
-				if tx.Where("name = ?", name).First(&nameMatch).Error == nil {
-					existing = nameMatch
-					existing.Email = email
-					findErr = nil
-				}
-			}
-
-			if findErr == gorm.ErrRecordNotFound {
-				// New User
 				now := time.Now()
 				newUserID := uuid.New().String()
 				newUser := models.User{
 					ID:            newUserID,
-					Name:          name,
-					Email:         email,
-					Role:          role,
-					Department:    department,
+					Name:          item.name,
+					Email:         item.email,
+					Role:          item.role,
+					Department:    item.department,
 					EmailVerified: true,
 					CreatedAt:     now,
 					UpdatedAt:     now,
 				}
 				if err := tx.Create(&newUser).Error; err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้างผู้ใช้ได้: %v", i+1, err))
-					continue
-				}
-
-				hash, err := utils.HashPassword(password)
-				if err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้างรหัสผ่านได้: %v", i+1, err))
+					_ = tx.RollbackTo(spName).Error
+					_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้างผู้ใช้ได้", item.rowNum))
 					continue
 				}
 
@@ -396,72 +479,101 @@ func ParseAndImportUsers(reader io.Reader, filename string) (*ImportResult, erro
 					UserID:     newUserID,
 					AccountID:  newUserID,
 					ProviderID: "credential",
-					Password:   hash,
+					Password:   item.passwordHash,
 					CreatedAt:  now,
 					UpdatedAt:  now,
 				}
 				if err := tx.Create(&account).Error; err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้างบัญชีล็อกอินได้: %v", i+1, err))
+					_ = tx.RollbackTo(spName).Error
+					_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้างบัญชีล็อกอินได้", item.rowNum))
 					continue
 				}
 
+				_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
 				result.CreatedCount++
-			} else if findErr == nil {
-				// Existing User: Update name, department, role
-				existing.Name = name
-				if department != "" {
-					existing.Department = department
+				if item.tempPassword != "" {
+					result.GeneratedCredentials = append(result.GeneratedCredentials, GeneratedUserCredential{
+						Name:              item.name,
+						Email:             item.email,
+						TemporaryPassword: item.tempPassword,
+					})
 				}
-				if roleRaw != "" {
-					existing.Role = role
+			} else if findErr == nil {
+				// Safeguard: never demote or overwrite SUPER_ADMIN role via spreadsheet import
+				if strings.EqualFold(existing.Role, "SUPER_ADMIN") && item.roleRaw != "" && !strings.EqualFold(item.role, "SUPER_ADMIN") {
+					_ = tx.RollbackTo(spName).Error
+					_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถลดสิทธิ์บัญชี SUPER_ADMIN ผ่านการนำเข้าได้", item.rowNum))
+					continue
+				}
+
+				existing.Name = item.name
+				if item.department != "" {
+					existing.Department = item.department
+				}
+				if item.roleRaw != "" && !strings.EqualFold(existing.Role, "SUPER_ADMIN") {
+					existing.Role = item.role
 				}
 				existing.UpdatedAt = time.Now()
 				if err := tx.Save(&existing).Error; err != nil {
-					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถอัปเดตผู้ใช้ได้: %v", i+1, err))
+					_ = tx.RollbackTo(spName).Error
+					_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+					result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถอัปเดตผู้ใช้ได้", item.rowNum))
 					continue
 				}
 
-				// Ensure credential account exists for user
 				var accCount int64
 				tx.Model(&models.Account{}).Where("user_id = ? AND provider_id = 'credential'", existing.ID).Count(&accCount)
 				if accCount == 0 {
-					hash, err := utils.HashPassword(password)
-					if err == nil {
-						account := models.Account{
-							ID:         uuid.New().String(),
-							UserID:     existing.ID,
-							AccountID:  existing.ID,
-							ProviderID: "credential",
-							Password:   hash,
-							CreatedAt:  time.Now(),
-							UpdatedAt:  time.Now(),
-						}
-						tx.Create(&account)
+					account := models.Account{
+						ID:         uuid.New().String(),
+						UserID:     existing.ID,
+						AccountID:  existing.ID,
+						ProviderID: "credential",
+						Password:   item.passwordHash,
+						CreatedAt:  time.Now(),
+						UpdatedAt:  time.Now(),
+					}
+					if err := tx.Create(&account).Error; err != nil {
+						_ = tx.RollbackTo(spName).Error
+						_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+						result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ไม่สามารถสร้างบัญชีล็อกอินได้", item.rowNum))
+						continue
+					}
+					if item.tempPassword != "" {
+						result.GeneratedCredentials = append(result.GeneratedCredentials, GeneratedUserCredential{
+							Name:              item.name,
+							Email:             item.email,
+							TemporaryPassword: item.tempPassword,
+						})
 					}
 				}
 
+				_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
 				result.UpdatedCount++
 			} else {
-				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ข้อผิดพลาดฐานข้อมูล: %v", i+1, findErr))
+				_ = tx.RollbackTo(spName).Error
+				_ = tx.Exec("RELEASE SAVEPOINT " + spName).Error
+				result.Errors = append(result.Errors, fmt.Sprintf("แถวที่ %d: ข้อผิดพลาดฐานข้อมูล", item.rowNum))
 			}
 		}
+
 		return nil
 	})
 
 	return result, err
 }
 
-func findOrCreateTeacher(tx *gorm.DB, name string) models.User {
+func findOrCreateTeacher(tx *gorm.DB, name string) (models.User, error) {
 	var user models.User
 	err := tx.Where("name = ?", name).First(&user).Error
 	if err == nil {
-		return user
+		return user, nil
 	}
 
-	// Generate safe email placeholder e.g. teacher_<hash>@tn.ac.th
 	safeID := uuid.New().String()
-	emailName := strings.ToLower(strings.ReplaceAll(name, " ", "."))
-	placeholderEmail := fmt.Sprintf("%s@tn.ac.th", emailName)
+	placeholderEmail := fmt.Sprintf("teacher_%s@tn.ac.th", safeID[:8])
 
 	user = models.User{
 		ID:         safeID,
@@ -470,14 +582,17 @@ func findOrCreateTeacher(tx *gorm.DB, name string) models.User {
 		Role:       "TEACHER",
 		Department: "กลุ่มสาระการเรียนรู้",
 	}
-	tx.FirstOrCreate(&user, models.User{Name: name})
-	return user
+	if err := tx.Create(&user).Error; err != nil {
+		return models.User{}, err
+	}
+	return user, nil
 }
 
 func mapHeaderIndices(headers []string) map[string]int {
 	m := make(map[string]int)
 	for i, h := range headers {
-		cleaned := strings.ToLower(strings.TrimSpace(h))
+		// Strip UTF-8 BOM (\uFEFF) so official CSV templates match column 0 reliably
+		cleaned := strings.ToLower(strings.TrimSpace(strings.TrimPrefix(h, "\uFEFF")))
 		m[cleaned] = i
 	}
 	return m

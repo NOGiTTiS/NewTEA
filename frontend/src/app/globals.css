@@ -14,6 +14,7 @@
   --color-brand-800: #38037a;
   --color-brand-900: #2f0463;
   --color-brand-950: #1d0240;
+  --color-brand-foreground: var(--color-brand-foreground, #ffffff);
 
   --color-background: var(--background);
   --color-foreground: var(--foreground);
@@ -84,25 +85,33 @@
   --ring: #ba7eff;
 }
 
-*, ::before, ::after {
-  font-family: var(--font-sans);
-}
+@layer base {
+  input, button, select, textarea, optgroup {
+    font-family: inherit;
+  }
 
-input, button, select, textarea, optgroup {
-  font-family: inherit;
-}
-
-body {
-  background-color: var(--background);
-  color: var(--foreground);
-  font-family: var(--font-sans);
-  min-height: 100vh;
+  body {
+    background-color: var(--background);
+    color: var(--foreground);
+    font-family: var(--font-sans);
+    min-height: 100vh;
+  }
 }
 
 @media print {
   @page {
     size: A4 portrait;
     margin: 10mm 12mm 10mm 12mm;
+  }
+  :root,
+  .dark {
+    --background: #ffffff !important;
+    --foreground: #000000 !important;
+    --card: #ffffff !important;
+    --card-foreground: #000000 !important;
+    --muted: #f1f5f9 !important;
+    --muted-foreground: #334155 !important;
+    --border: #cbd5e1 !important;
   }
   body {
     font-family: var(--font-prompt), 'Prompt', sans-serif !important;
@@ -118,8 +127,23 @@ body {
     page-break-after: always !important;
     break-after: page !important;
   }
+  main > .page-break:last-child,
+  .page-break:last-of-type:last-child {
+    page-break-after: auto !important;
+    break-after: auto !important;
+  }
   .avoid-break {
     page-break-inside: avoid !important;
     break-inside: avoid !important;
+  }
+  .print-fill-page {
+    position: static !important;
+    width: 100% !important;
+    background: #ffffff !important;
+    color: #000000 !important;
+    padding: 0 !important;
+    margin: 0 !important;
+    border: none !important;
+    box-shadow: none !important;
   }
 }

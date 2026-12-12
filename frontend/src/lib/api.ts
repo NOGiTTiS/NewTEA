@@ -11,24 +11,26 @@ const getApiBaseUrl = (): string => {
   return process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://tea-backend:8080'
 }
 
-const API_BASE = getApiBaseUrl()
-
 export async function fetchApi<T>(path: string, options?: RequestInit): Promise<T> {
-  const url = `${API_BASE}${path}`
+  const url = `${getApiBaseUrl()}${path}`
+  const headers: Record<string, string> = {}
+  if (options?.body !== undefined && !(options.body instanceof FormData)) {
+    headers['Content-Type'] = 'application/json'
+  }
   let res: Response
   try {
     res = await fetch(url, {
       credentials: 'include',
       ...options,
       headers: {
-        'Content-Type': 'application/json',
-        ...options?.headers
+        ...headers,
+        ...(options?.headers as Record<string, string> | undefined)
       }
     })
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err)
     if (errorMsg.includes('Failed to fetch') || errorMsg.includes('NetworkError') || errorMsg.includes('fetch failed')) {
-      throw new Error('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ NewTEA Backend ได้ กรุณาตรวจสอบว่าเซิร์ฟเวอร์กำลังทำงาน')
+      throw new Error('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Backend ได้ กรุณาตรวจสอบว่าเซิร์ฟเวอร์กำลังทำงาน')
     }
     throw err
   }
@@ -38,11 +40,14 @@ export async function fetchApi<T>(path: string, options?: RequestInit): Promise<
     throw new Error(errorBody.error || `HTTP error ${res.status}`)
   }
 
+  if (res.status === 204) {
+    return undefined as T
+  }
   return res.json()
 }
 
 export async function uploadApi<T>(path: string, formData: FormData): Promise<T> {
-  const url = `${API_BASE}${path}`
+  const url = `${getApiBaseUrl()}${path}`
   let res: Response
   try {
     res = await fetch(url, {
@@ -53,7 +58,7 @@ export async function uploadApi<T>(path: string, formData: FormData): Promise<T>
   } catch (err: unknown) {
     const errorMsg = err instanceof Error ? err.message : String(err)
     if (errorMsg.includes('Failed to fetch') || errorMsg.includes('NetworkError') || errorMsg.includes('fetch failed')) {
-      throw new Error('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ NewTEA Backend ได้ กรุณาตรวจสอบว่าเซิร์ฟเวอร์กำลังทำงาน')
+      throw new Error('ไม่สามารถเชื่อมต่อเซิร์ฟเวอร์ Backend ได้ กรุณาตรวจสอบว่าเซิร์ฟเวอร์กำลังทำงาน')
     }
     throw err
   }

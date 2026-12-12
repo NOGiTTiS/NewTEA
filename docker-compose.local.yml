@@ -39,6 +39,8 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-tea_user}:${POSTGRES_PASSWORD:-tea_password}@${DB_HOST:-tea-db}:${DB_PORT:-5432}/${POSTGRES_DB:-tunorth-tea_db}?sslmode=disable
       - ALLOWED_ORIGINS=${ALLOWED_ORIGINS:-https://tea.tn.ac.th,http://tea.local,http://192.168.165.11:8010,http://localhost:3000,http://localhost:8010}
       - BETTER_AUTH_SECRET=${BETTER_AUTH_SECRET:-tunorth-newtea-super-secret-key-2026-phase1}
+    ports:
+      - "${BACKEND_PORT:-8080}:8080"
     volumes:
       - ../../data/uploads/tea:/app/uploads
     healthcheck:
@@ -57,10 +59,14 @@ services:
     build:
       context: ./frontend
       dockerfile: Dockerfile
+      args:
+        BACKEND_INTERNAL_URL: http://tea-backend:8080
     container_name: tea-frontend
     restart: always
+    ports:
+      - "${FRONTEND_PORT:-3000}:3000"
     environment:
-      - NODE_ENV=development
+      - NODE_ENV=production
       - PORT=3000
       - HOSTNAME=0.0.0.0
       - BACKEND_INTERNAL_URL=http://tea-backend:8080
@@ -71,8 +77,14 @@ services:
       - DATABASE_URL=postgres://${POSTGRES_USER:-tea_user}:${POSTGRES_PASSWORD:-tea_password}@${DB_HOST:-tea-db}:5432/${POSTGRES_DB:-tunorth-tea_db}?sslmode=disable
       - GOOGLE_CLIENT_ID=${GOOGLE_CLIENT_ID}
       - GOOGLE_CLIENT_SECRET=${GOOGLE_CLIENT_SECRET}
+    healthcheck:
+      test: ["CMD-SHELL", "wget -q -O - http://127.0.0.1:3000/api/health || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 5
     depends_on:
-      - tea-backend
+      tea-backend:
+        condition: service_healthy
     networks:
       - tunorth-net
 

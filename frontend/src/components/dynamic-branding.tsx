@@ -1,8 +1,19 @@
 'use client'
 
-import { useEffect } from 'react'
+import { useCallback, useEffect } from 'react'
+import { usePathname } from 'next/navigation'
 import { fetchApi } from '@/lib/api'
 import { useBrandingStore } from '@/lib/branding-store'
+import {
+  DEFAULT_SYSTEM_NAME,
+  DEFAULT_SYSTEM_DETAIL,
+  formatDocumentTitle
+} from '@/lib/branding-utils'
+import {
+  DEFAULT_BRAND_PRIMARY_HEX,
+  DEFAULT_DAY_COLORS,
+  DayPaletteInfo
+} from '@/lib/theme-tokens'
 
 export interface RgbColor {
   r: number
@@ -61,23 +72,8 @@ export function generateColorPalette(baseHex: string) {
   }
 }
 
-export interface DayColorConfig {
-  dayIndex: number
-  key: string
-  name: string
-  enName: string
-  defaultHex: string
-}
-
-export const DEFAULT_DAY_COLORS: Record<number, DayColorConfig> = {
-  0: { dayIndex: 0, key: 'theme_day_color_sun', name: 'วันอาทิตย์', enName: 'Sunday', defaultHex: '#dc2626' },
-  1: { dayIndex: 1, key: 'theme_day_color_mon', name: 'วันจันทร์', enName: 'Monday', defaultHex: '#eab308' },
-  2: { dayIndex: 2, key: 'theme_day_color_tue', name: 'วันอังคาร', enName: 'Tuesday', defaultHex: '#ec4899' },
-  3: { dayIndex: 3, key: 'theme_day_color_wed', name: 'วันพุธ', enName: 'Wednesday', defaultHex: '#059669' },
-  4: { dayIndex: 4, key: 'theme_day_color_thu', name: 'วันพฤหัสบดี', enName: 'Thursday', defaultHex: '#ea580c' },
-  5: { dayIndex: 5, key: 'theme_day_color_fri', name: 'วันศุกร์', enName: 'Friday', defaultHex: '#0284c7' },
-  6: { dayIndex: 6, key: 'theme_day_color_sat', name: 'วันเสาร์', enName: 'Saturday', defaultHex: '#7c3aed' }
-}
+export type DayColorConfig = DayPaletteInfo
+export { DEFAULT_DAY_COLORS }
 
 export function resolveEffectiveThemeColor(settings: Record<string, string>): string {
   const isAuto = settings['theme_auto_color_enabled'] === 'true'
@@ -94,7 +90,7 @@ export function resolveEffectiveThemeColor(settings: Record<string, string>): st
   if (primary && /^#[0-9A-Fa-f]{6}$/.test(primary)) {
     return primary
   }
-  return '#5f06c4'
+  return DEFAULT_BRAND_PRIMARY_HEX
 }
 
 export function applyThemeColors(themeColor: string) {
@@ -154,6 +150,9 @@ export function applyThemeColors(themeColor: string) {
       --accent-foreground: ${p[700]} !important;
     }
     .dark {
+      --primary: ${p[400]} !important;
+      --primary-hover: ${p[300]} !important;
+      --ring: ${p[400]} !important;
       --accent: ${p[900]} !important;
       --accent-foreground: ${p[200]} !important;
     }
@@ -166,72 +165,94 @@ export function applyThemeColors(themeColor: string) {
   }
 }
 
-export function DynamicBranding() {
-  const updateBranding = (explicitColor?: string) => {
-    // 1. Immediately apply cached theme color from localStorage or explicit parameter
+export function DynamicBranding({ initialSettings }: { initialSettings?: Record<string, string> }) {
+  const pathname = usePathname()
+  const systemName = useBrandingStore((s) => s.systemName)
+  const systemDetail = useBrandingStore((s) => s.systemDetail)
+
+  useEffect(() => {
+    document.title = formatDocumentTitle(systemName, systemDetail)
+  }, [pathname, systemName, systemDetail])
+
+  const applySettingsPayload = useCallback((d: Record<string, string>, explicitColor?: string) => {
+    const sysName = d['system_name']
+    const sysDetail = d['system_detail'] !== undefined ? d['system_detail'] : DEFAULT_SYSTEM_DETAIL
+    const schoolName = d['school_name']
+    const faviconUrl = d['site_favicon']
+    const siteLogo = d['site_logo']
+    const siteCopyright = d['site_copyright']
+    const isSafeAsset = (u?: string) => {
+      const val = (u || '').trim()
+      return val !== '' && (val.startsWith('/uploads/') || val.startsWith('https://') || val.startsWith('http://'))
+    }
+    const safeLogo = isSafeAsset(siteLogo) ? siteLogo.trim() : ''
+    const safeFavicon = isSafeAsset(faviconUrl) ? faviconUrl.trim() : ''
+
+    useBrandingStore.getState().setBranding({
+      systemName: sysName || DEFAULT_SYSTEM_NAME,
+      systemDetail: sysDetail,
+      schoolName: schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ',
+      schoolAddress: d['school_address'] || 'ตำบลหัวรอ อำเภอเมืองพิษณุโลก จังหวัดพิษณุโลก',
+      directorName: d['director_name'] || 'นายยงค์ยุทธ รุ่งแจ้ง',
+      directorTitle: d['director_title'] || 'ผู้อำนวยการโรงเรียนเตรียมอุดมศึกษา ภาคเหนือ',
+      siteLogo: safeLogo,
+      siteFavicon: safeFavicon,
+      siteCopyright: siteCopyright || '© 2026 โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ. All rights reserved.'
+    })
+
+    const targetColor =
+      explicitColor ||
+      resolveEffectiveThemeColor(d) ||
+      (typeof window !== 'undefined' ? localStorage.getItem('tea_theme_color') : null)
+
+    if (targetColor && /^#[0-9A-Fa-f]{6}$/.test(targetColor)) {
+      applyThemeColors(targetColor)
+    }
+
+    const effectiveFavicon = safeFavicon || '/icon.svg'
+    let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']")
+    if (!link) {
+      link = document.createElement('link')
+      link.rel = 'icon'
+      document.head.appendChild(link)
+    }
+    link.href = effectiveFavicon
+
+    let shortcutLink = document.querySelector<HTMLLinkElement>("link[rel='shortcut icon']")
+    if (!shortcutLink) {
+      shortcutLink = document.createElement('link')
+      shortcutLink.rel = 'shortcut icon'
+      document.head.appendChild(shortcutLink)
+    }
+    shortcutLink.href = effectiveFavicon
+
+    document.title = formatDocumentTitle(sysName || DEFAULT_SYSTEM_NAME, sysDetail)
+  }, [])
+
+  const updateBranding = useCallback((explicitColor?: string) => {
     if (typeof window !== 'undefined') {
       const activeColor = explicitColor || localStorage.getItem('tea_theme_color')
       if (activeColor && /^#[0-9A-Fa-f]{6}$/.test(activeColor)) {
         applyThemeColors(activeColor)
       }
+      const cached = useBrandingStore.getState()
+      if (cached.systemName) {
+        document.title = formatDocumentTitle(cached.systemName, cached.systemDetail)
+      }
     }
 
-    // 2. Fetch fresh public settings from backend
+    if (initialSettings && !explicitColor && Object.keys(initialSettings).length > 0) {
+      applySettingsPayload(initialSettings)
+      return
+    }
+
     fetchApi<{ data?: Record<string, string>, settings?: Record<string, string> }>('/api/settings/public')
       .then((res) => {
         const d = res?.data || res?.settings || {}
-        const systemName = d['system_name']
-        const schoolName = d['school_name']
-        const faviconUrl = d['site_favicon']
-        const siteLogo = d['site_logo']
-        const siteCopyright = d['site_copyright']
-
-        // Sync into Zustand branding store
-        useBrandingStore.getState().setBranding({
-          systemName: systemName || 'NewTEA - Triam Evaluation & Assessment',
-          schoolName: schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ',
-          schoolAddress: d['school_address'] || 'ตำบลหัวรอ อำเภอเมืองพิษณุโลก จังหวัดพิษณุโลก',
-          siteLogo: siteLogo || '',
-          siteFavicon: faviconUrl || '',
-          siteCopyright: siteCopyright || '© 2026 โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ. All rights reserved.'
-        })
-
-        // Resolve effective color considering auto day color or custom hex
-        const targetColor =
-          explicitColor ||
-          resolveEffectiveThemeColor(d) ||
-          (typeof window !== 'undefined' ? localStorage.getItem('tea_theme_color') : null)
-
-        if (targetColor && /^#[0-9A-Fa-f]{6}$/.test(targetColor)) {
-          applyThemeColors(targetColor)
-        }
-
-        // Update Favicon in document.head
-        if (faviconUrl) {
-          let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']")
-          if (!link) {
-            link = document.createElement('link')
-            link.rel = 'icon'
-            document.head.appendChild(link)
-          }
-          link.href = faviconUrl
-
-          let shortcutLink = document.querySelector<HTMLLinkElement>("link[rel='shortcut icon']")
-          if (!shortcutLink) {
-            shortcutLink = document.createElement('link')
-            shortcutLink.rel = 'shortcut icon'
-            document.head.appendChild(shortcutLink)
-          }
-          shortcutLink.href = faviconUrl
-        }
-
-        // Update Page Title
-        if (systemName) {
-          document.title = `${systemName} | ${schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}`
-        }
+        applySettingsPayload(d, explicitColor)
       })
       .catch(() => {})
-  }
+  }, [applySettingsPayload, initialSettings])
 
   useEffect(() => {
     updateBranding()
@@ -271,7 +292,7 @@ export function DynamicBranding() {
       window.removeEventListener('branding-updated', handleBrandingUpdated)
       window.removeEventListener('storage', handleStorageChange)
     }
-  }, [])
+  }, [updateBranding])
 
   return null
 }

@@ -29,8 +29,8 @@ type Session struct {
 	ID        string    `gorm:"primaryKey;type:varchar(64)" json:"id"`
 	UserID    string    `gorm:"not null;index;type:varchar(64)" json:"userId"`
 	User      User      `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"user,omitempty"`
-	Token     string    `gorm:"uniqueIndex;not null;type:varchar(255)" json:"token"`
-	ExpiresAt time.Time `gorm:"not null" json:"expiresAt"`
+	Token     string    `gorm:"uniqueIndex;not null;type:varchar(255)" json:"-"`
+	ExpiresAt time.Time `gorm:"not null;index" json:"expiresAt"`
 	IPAddress string    `gorm:"type:varchar(64)" json:"ipAddress,omitempty"`
 	UserAgent string    `gorm:"type:text" json:"userAgent,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -48,9 +48,9 @@ type Account struct {
 	User         User       `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"user,omitempty"`
 	AccountID    string     `gorm:"not null;type:varchar(255)" json:"accountId"`
 	ProviderID   string     `gorm:"not null;type:varchar(64)" json:"providerId"` // google, credential
-	AccessToken            string     `gorm:"type:text" json:"accessToken,omitempty"`
-	RefreshToken           string     `gorm:"type:text" json:"refreshToken,omitempty"`
-	IDToken                string     `gorm:"type:text" json:"idToken,omitempty"`
+	AccessToken            string     `gorm:"type:text" json:"-"`
+	RefreshToken           string     `gorm:"type:text" json:"-"`
+	IDToken                string     `gorm:"type:text" json:"-"`
 	AccessTokenExpiresAt   *time.Time `json:"accessTokenExpiresAt,omitempty"`
 	RefreshTokenExpiresAt  *time.Time `json:"refreshTokenExpiresAt,omitempty"`
 	Scope                  string     `gorm:"type:text" json:"scope,omitempty"`
@@ -78,11 +78,11 @@ func (Verification) TableName() string {
 	return "verification"
 }
 
-// Room represents classrooms (4.1 through 6.15)
+// Room represents classrooms (4.1 through 6.16)
 type Room struct {
-	ID         string    `gorm:"primaryKey;type:varchar(16)" json:"id"` // e.g. "4.1", "5.14"
+	ID         string    `gorm:"primaryKey;type:varchar(16)" json:"id"` // e.g. "4.1", "5.14", "6.16"
 	GradeLevel int       `gorm:"not null;index" json:"gradeLevel"`      // 4, 5, 6
-	RoomNumber int       `gorm:"not null" json:"roomNumber"`            // 1 - 15
+	RoomNumber int       `gorm:"not null" json:"roomNumber"`            // 1 - 16
 	CreatedAt  time.Time `json:"createdAt"`
 	UpdatedAt  time.Time `json:"updatedAt"`
 }
@@ -94,11 +94,11 @@ func (Room) TableName() string {
 // RoomAdvisor maps 1-3 advisory teachers per room
 type RoomAdvisor struct {
 	ID           uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	RoomID       string    `gorm:"not null;index;type:varchar(16)" json:"roomId"`
+	RoomID       string    `gorm:"not null;uniqueIndex:idx_advisor_room_order;type:varchar(16)" json:"roomId"`
 	Room         Room      `gorm:"foreignKey:RoomID;constraint:OnDelete:CASCADE" json:"room,omitempty"`
 	UserID       string    `gorm:"not null;index;type:varchar(64)" json:"userId"`
 	User         User      `gorm:"foreignKey:UserID;constraint:OnDelete:CASCADE" json:"user,omitempty"`
-	AdvisorOrder int       `gorm:"not null" json:"advisorOrder"` // 1, 2, 3
+	AdvisorOrder int       `gorm:"not null;uniqueIndex:idx_advisor_room_order" json:"advisorOrder"` // 1, 2, 3
 	CreatedAt    time.Time `json:"createdAt"`
 }
 
@@ -119,7 +119,7 @@ type Student struct {
 	SeatNo        int       `gorm:"not null" json:"seatNo"`
 	LanguageGroup string    `gorm:"type:varchar(50)" json:"languageGroup,omitempty"` // เกาหลี, ฝรั่งเศส, ญี่ปุ่น, จีน
 	ElectiveGroup string    `gorm:"type:varchar(50)" json:"electiveGroup,omitempty"` // ทัศนศิลป์, ฟุตบอล, ฯลฯ
-	Status        string    `gorm:"type:varchar(32);default:'ACTIVE'" json:"status"` // ACTIVE, TRANSFERRED, RESIGNED, SUSPENDED
+	Status        string    `gorm:"type:varchar(32);default:'ACTIVE';index" json:"status"` // ACTIVE, TRANSFERRED, RESIGNED, SUSPENDED
 	CreatedAt     time.Time `json:"createdAt"`
 	UpdatedAt     time.Time `json:"updatedAt"`
 }
@@ -131,9 +131,9 @@ func (Student) TableName() string {
 // AcademicTerm defines school semester
 type AcademicTerm struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	Year      int       `gorm:"not null" json:"year"`     // 2568, 2569
-	Semester  int       `gorm:"not null" json:"semester"` // 1, 2
-	IsActive  bool      `gorm:"default:false" json:"isActive"`
+	Year      int       `gorm:"not null;uniqueIndex:idx_term_year_sem" json:"year"`     // 2568, 2569
+	Semester  int       `gorm:"not null;uniqueIndex:idx_term_year_sem" json:"semester"` // 1, 2
+	IsActive  bool      `gorm:"default:false;index" json:"isActive"`
 	StartDate time.Time `json:"startDate"`
 	EndDate   time.Time `json:"endDate"`
 	CreatedAt time.Time `json:"createdAt"`
@@ -172,7 +172,7 @@ type Course struct {
 	AttendanceMaxPeriod1 float64      `gorm:"default:0" json:"attendanceMaxPeriod1"`
 	AttendanceMaxPeriod2 float64      `gorm:"default:0" json:"attendanceMaxPeriod2"`
 	CourseType      string       `gorm:"type:varchar(32);default:'BASIC'" json:"courseType"` // BASIC, ADDITIONAL
-	Department      string       `gorm:"type:varchar(100)" json:"department"`
+	Department      string       `gorm:"type:varchar(100);index" json:"department"`
 	Description         string       `gorm:"type:text" json:"description,omitempty"`
 	DescriptionFilePath string       `gorm:"type:varchar(500)" json:"descriptionFilePath,omitempty"`
 	DescriptionFileType string       `gorm:"type:varchar(50)" json:"descriptionFileType,omitempty"`
@@ -181,6 +181,8 @@ type Course struct {
 	StructureFilePath   string       `gorm:"type:varchar(500)" json:"structureFilePath,omitempty"`
 	StructureFileType   string       `gorm:"type:varchar(50)" json:"structureFileType,omitempty"`
 	StructureFiles      string       `gorm:"type:text" json:"structureFiles,omitempty"` // JSON array e.g. [{"url":"...", "type":"image|pdf", "name":"..."}]
+	AttendanceFiles     string       `gorm:"type:text" json:"attendanceFiles,omitempty"` // JSON array e.g. [{"url":"...", "type":"pdf", "name":"...", "roomId":"4.1"}]
+	SGSFiles            string       `gorm:"type:text" json:"sgsFiles,omitempty"`        // JSON array e.g. [{"url":"...", "type":"pdf", "name":"...", "roomId":"4.1"}]
 	TargetGroupType     string       `gorm:"type:varchar(32);default:'ALL_ROOMS'" json:"targetGroupType"` // ALL_ROOMS, SPECIFIC_ROOMS, LANGUAGE_GROUP, ELECTIVE_GROUP
 	TargetRooms         string       `gorm:"type:text" json:"targetRooms,omitempty"`                     // JSON array of strings: ["4.1", "4.2"]
 	TargetSubgroup  string       `gorm:"type:varchar(100)" json:"targetSubgroup,omitempty"`           // เช่น "ญี่ปุ่น" หรือ "ฟุตบอล"
@@ -202,12 +204,12 @@ func (Course) TableName() string {
 // CourseTeacher maps primary and co-teachers to courses
 type CourseTeacher struct {
 	ID            uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	CourseID      uuid.UUID `gorm:"type:uuid;not null;index" json:"courseId"`
+	CourseID      uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:idx_ct_course_user" json:"courseId"`
 	Course        Course    `gorm:"foreignKey:CourseID;constraint:OnDelete:CASCADE" json:"course,omitempty"`
-	UserID        string    `gorm:"not null;index;type:varchar(64)" json:"userId"`
+	UserID        string    `gorm:"not null;index;uniqueIndex:idx_ct_course_user;type:varchar(64)" json:"userId"`
 	User          User      `gorm:"foreignKey:UserID" json:"user,omitempty"`
 	IsPrimary     bool      `gorm:"default:false" json:"isPrimary"`
-	AssignedRooms string    `gorm:"type:jsonb" json:"assignedRooms,omitempty"` // JSON array e.g. ["4.1", "4.3"]
+	AssignedRooms string    `gorm:"type:jsonb;default:'[]'" json:"assignedRooms,omitempty"` // JSON array e.g. ["4.1", "4.3"]
 	CreatedAt     time.Time `json:"createdAt"`
 }
 
@@ -218,18 +220,18 @@ func (CourseTeacher) TableName() string {
 // CourseEnrollment represents student enrollment in a course
 type CourseEnrollment struct {
 	ID        uuid.UUID `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	CourseID  uuid.UUID `gorm:"type:uuid;not null;index" json:"courseId"`
+	CourseID  uuid.UUID `gorm:"type:uuid;not null;uniqueIndex:idx_enroll_course_student;index:idx_enroll_course_room" json:"courseId"`
 	Course    Course    `gorm:"foreignKey:CourseID;constraint:OnDelete:CASCADE" json:"course,omitempty"`
-	StudentID uuid.UUID `gorm:"type:uuid;not null;index" json:"studentId"`
+	StudentID uuid.UUID `gorm:"type:uuid;not null;index;uniqueIndex:idx_enroll_course_student" json:"studentId"`
 	Student   Student   `gorm:"foreignKey:StudentID;constraint:OnDelete:CASCADE" json:"student,omitempty"`
-	RoomID    string    `gorm:"not null;index;type:varchar(16)" json:"roomId"`
+	RoomID    string    `gorm:"not null;index;index:idx_enroll_course_room;type:varchar(16)" json:"roomId"`
 	SeatNo    int       `gorm:"not null" json:"seatNo"`
 	Status    string    `gorm:"type:varchar(32);default:'ENROLLED'" json:"status"`
 	CreatedAt time.Time `json:"createdAt"`
 	UpdatedAt time.Time `json:"updatedAt"`
 
-	Evaluation *StudentEvaluation `gorm:"foreignKey:EnrollmentID" json:"evaluation,omitempty"`
-	Scores     []StudentScore     `gorm:"foreignKey:EnrollmentID" json:"scores,omitempty"`
+	Evaluation *StudentEvaluation `gorm:"foreignKey:EnrollmentID;constraint:OnDelete:CASCADE" json:"evaluation,omitempty"`
+	Scores     []StudentScore     `gorm:"foreignKey:EnrollmentID;constraint:OnDelete:CASCADE" json:"scores,omitempty"`
 }
 
 func (CourseEnrollment) TableName() string {
@@ -255,8 +257,8 @@ func (ScoreColumn) TableName() string {
 // StudentScore stores individual task/exam score
 type StudentScore struct {
 	ID            uuid.UUID        `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	EnrollmentID  uuid.UUID        `gorm:"type:uuid;not null;index" json:"enrollmentId"`
-	ScoreColumnID uuid.UUID        `gorm:"type:uuid;not null;index" json:"scoreColumnId"`
+	EnrollmentID  uuid.UUID        `gorm:"type:uuid;not null;uniqueIndex:idx_score_enrollment_col" json:"enrollmentId"`
+	ScoreColumnID uuid.UUID        `gorm:"type:uuid;not null;index;uniqueIndex:idx_score_enrollment_col" json:"scoreColumnId"`
 	ScoreColumn   ScoreColumn      `gorm:"foreignKey:ScoreColumnID;constraint:OnDelete:CASCADE" json:"scoreColumn,omitempty"`
 	Score         float64          `gorm:"default:0" json:"score"`
 	IsAbsent      bool             `gorm:"default:false" json:"isAbsent"`
@@ -279,11 +281,11 @@ type StudentEvaluation struct {
 	TotalScore           float64   `gorm:"default:0" json:"totalScore"`
 	Grade                string    `gorm:"type:varchar(8);default:'0'" json:"grade"` // 0, 1, 1.5, 2, 2.5, 3, 3.5, 4
 	SpecialGrade         string    `gorm:"type:varchar(8)" json:"specialGrade,omitempty"` // มส, ร, ผ, มผ
-	DesirableSubscores   string    `gorm:"type:jsonb" json:"desirableSubscores,omitempty"`
+	DesirableSubscores   string    `gorm:"type:jsonb;default:'[]'" json:"desirableSubscores,omitempty"`
 	DesirableGrade       int       `gorm:"default:3" json:"desirableGrade"` // 0-3
-	ReadingSubscores     string    `gorm:"type:jsonb" json:"readingSubscores,omitempty"`
+	ReadingSubscores     string    `gorm:"type:jsonb;default:'[]'" json:"readingSubscores,omitempty"`
 	ReadingGrade         int       `gorm:"default:3" json:"readingGrade"` // 0-3
-	CompetencySubscores  string    `gorm:"type:jsonb" json:"competencySubscores,omitempty"`
+	CompetencySubscores  string    `gorm:"type:jsonb;default:'[]'" json:"competencySubscores,omitempty"`
 	CompetencyGrade      int       `gorm:"default:3" json:"competencyGrade"` // 0-3
 	IsOverridden         bool      `gorm:"default:false" json:"isOverridden"`
 	OverrideReason       string    `gorm:"type:varchar(255)" json:"overrideReason,omitempty"`
@@ -297,8 +299,8 @@ func (StudentEvaluation) TableName() string {
 // CourseVerification tracks 3 rounds of verification and approval
 type CourseVerification struct {
 	ID                 uuid.UUID  `gorm:"type:uuid;primaryKey;default:gen_random_uuid()" json:"id"`
-	CourseID           uuid.UUID  `gorm:"type:uuid;not null;index" json:"courseId"`
-	Round              int        `gorm:"not null" json:"round"` // 1, 2, 3
+	CourseID           uuid.UUID  `gorm:"type:uuid;not null;uniqueIndex:idx_verif_course_round" json:"courseId"`
+	Round              int        `gorm:"not null;uniqueIndex:idx_verif_course_round" json:"round"` // 1, 2, 3
 	TeacherSubmitted   bool       `gorm:"default:false" json:"teacherSubmitted"`
 	TeacherSubmittedAt *time.Time `json:"teacherSubmittedAt,omitempty"`
 	SGSTransferred     bool       `gorm:"default:false" json:"sgsTransferred"`
@@ -331,7 +333,7 @@ type StudentAuditLog struct {
 	OldValue  string    `gorm:"type:text" json:"oldValue,omitempty"`
 	NewValue  string    `gorm:"type:text" json:"newValue,omitempty"`
 	ChangedBy string    `gorm:"not null;type:varchar(64)" json:"changedBy"`
-	ChangedAt time.Time `json:"changedAt"`
+	ChangedAt time.Time `gorm:"index" json:"changedAt"`
 }
 
 func (StudentAuditLog) TableName() string {

@@ -1,47 +1,33 @@
 'use client'
 import * as React from 'react'
 import { DashboardShell } from '@/components/dashboard-shell'
+import { RoleGuard } from '@/components/role-guard'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { fetchApi, uploadFileApi } from '@/lib/api'
 import { sortRooms } from '@/lib/utils'
+import { useSession } from '@/lib/auth-client'
+import { useBrandingStore } from '@/lib/branding-store'
 import {
   Users,
   Search,
   Upload,
   Download,
-  Filter,
   Plus,
-  ArrowLeft,
-  Clock,
   History,
   AlertCircle,
   FileSpreadsheet,
   X,
   FileText,
-  GraduationCap,
-  Sparkles,
   Edit2,
   Trash2,
   CheckCircle2,
   Layers,
   ShieldAlert,
-  RefreshCw,
-  AlertTriangle,
-  ArrowRight
+  RefreshCw
 } from 'lucide-react'
 import { toast } from 'sonner'
-
-interface RolloverPreview {
-  m6ActiveCount: number
-  m5ActiveCount: number
-  m4ActiveCount: number
-  graduatedCount: number
-  otherStatusCount: number
-  activeM6Rooms: string[]
-  canPromote: boolean
-  promoteBlockReason?: string
-}
+import { RolloverModal, RolloverPreview } from './components/rollover-modal'
 
 interface Student {
   id: string
@@ -83,15 +69,28 @@ const STANDARD_ELECTIVE_CATEGORIES = [
 const ALL_STANDARD_ELECTIVES = STANDARD_ELECTIVE_CATEGORIES.flatMap((c) => c.items)
 
 export default function StudentsManagementPage() {
+  const { data: session, isPending: isSessionPending } = useSession()
+  const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
+  const canAccessStudents = ['SUPER_ADMIN', 'ADMIN', 'ACADEMIC'].includes(userRole)
+  const isSuperAdmin = userRole === 'SUPER_ADMIN'
+  const { shortSystemName } = useBrandingStore()
   const [students, setStudents] = React.useState<Student[]>([])
   const [rooms, setRooms] = React.useState<string[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
 
   // Filters
-  const [selectedRoom, setSelectedRoom] = React.useState('')
+  const [selectedRoom, setSelectedRoom] = React.useState(() => {
+    if (typeof window === 'undefined') return ''
+    return new URLSearchParams(window.location.search).get('room_id') || ''
+  })
   const [selectedGrade, setSelectedGrade] = React.useState('')
   const [selectedStatus, setSelectedStatus] = React.useState('')
   const [searchQuery, setSearchQuery] = React.useState('')
+  const [debouncedSearch, setDebouncedSearch] = React.useState('')
+  React.useEffect(() => {
+    const t = setTimeout(() => setDebouncedSearch(searchQuery), 300)
+    return () => clearTimeout(t)
+  }, [searchQuery])
   const [currentPage, setCurrentPage] = React.useState(1)
   const [pageSize, setPageSize] = React.useState(25)
 
@@ -164,21 +163,18 @@ export default function StudentsManagementPage() {
   const [isRolloverModalOpen, setIsRolloverModalOpen] = React.useState(false)
   const [rolloverStep, setRolloverStep] = React.useState<1 | 2 | 3 | 4>(1)
   const [rolloverPreview, setRolloverPreview] = React.useState<RolloverPreview | null>(null)
-  const [isLoadingRollover, setIsLoadingRollover] = React.useState(false)
   const [isGraduatingM6, setIsGraduatingM6] = React.useState(false)
   const [isPromoting, setIsPromoting] = React.useState(false)
+  const [isSyncingSGS, setIsSyncingSGS] = React.useState(false)
   const [graduationReason, setGraduationReason] = React.useState('จบการศึกษาตามหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน')
   const [promotionReason, setPromotionReason] = React.useState('เลื่อนชั้นปีการศึกษา (5.x -> 6.x, 4.x -> 5.x)')
 
   const loadRolloverPreview = async () => {
-    setIsLoadingRollover(true)
     try {
       const res = await fetchApi<RolloverPreview>('/api/students/rollover/preview')
       setRolloverPreview(res)
     } catch {
       toast.error('ไม่สามารถโหลดข้อมูลสถิติการเลื่อนชั้นได้')
-    } finally {
-      setIsLoadingRollover(false)
     }
   }
 
@@ -232,33 +228,40 @@ export default function StudentsManagementPage() {
 
   // Load Rooms (45 rooms)
   React.useEffect(() => {
+    if (isSessionPending || !canAccessStudents) return
     fetchApi<{ rooms: { id: string }[] }>('/api/rooms')
       .then((data) => setRooms(sortRooms(data.rooms.map((r) => r.id))))
       .catch(() => {})
-  }, [])
+  }, [isSessionPending, canAccessStudents])
 
   // Load Students
-  const loadStudents = React.useCallback(async () => {
+  const loadStudents = React.useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true)
     try {
       const params = new URLSearchParams()
       if (selectedRoom) params.set('room_id', selectedRoom)
       if (selectedGrade) params.set('grade_level', selectedGrade)
       if (selectedStatus) params.set('status', selectedStatus)
-      if (searchQuery) params.set('search', searchQuery)
+      if (debouncedSearch) params.set('search', debouncedSearch)
 
-      const res = await fetchApi<{ students: Student[] }>(`/api/students?${params.toString()}`)
+      const res = await fetchApi<{ students: Student[] }>(`/api/students?${params.toString()}`, { signal })
       setStudents(res.students || [])
-    } catch {
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
       toast.error('ไม่สามารถโหลดข้อมูลนักเรียนได้')
     } finally {
-      setIsLoading(false)
+      if (!signal?.aborted) setIsLoading(false)
     }
-  }, [selectedRoom, selectedGrade, selectedStatus, searchQuery])
+  }, [selectedRoom, selectedGrade, selectedStatus, debouncedSearch])
 
   React.useEffect(() => {
-    loadStudents()
-  }, [loadStudents])
+    if (isSessionPending || !canAccessStudents) return
+    const controller = new AbortController()
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) void loadStudents(controller.signal)
+    })
+    return () => controller.abort()
+  }, [isSessionPending, canAccessStudents, loadStudents])
 
   // Handle Add Student
   const handleCreateStudent = async (e: React.FormEvent) => {
@@ -272,7 +275,7 @@ export default function StudentsManagementPage() {
 
     setIsCreatingStudent(true)
     try {
-      await fetchApi('/api/students', {
+      const res = await fetchApi<{ sync?: { enrollmentsAdded?: number } }>('/api/students', {
         method: 'POST',
         body: JSON.stringify({
           studentId: newStudentId.trim(),
@@ -287,7 +290,12 @@ export default function StudentsManagementPage() {
           status: newStatus
         })
       })
-      toast.success('เพิ่มข้อมูลนักเรียนสำเร็จ')
+      const addedCourses = res.sync?.enrollmentsAdded ?? 0
+      toast.success(
+        addedCourses > 0
+          ? `เพิ่มนักเรียนและจัดเรียงเลขที่ตาม SGS สำเร็จ (ซิงค์เข้า ${addedCourses} รายวิชา)`
+          : 'เพิ่มข้อมูลนักเรียนและจัดเรียงเลขที่ตาม SGS สำเร็จ'
+      )
       setIsAddStudentModalOpen(false)
       // Reset form
       setNewStudentId('')
@@ -339,6 +347,14 @@ export default function StudentsManagementPage() {
     e.preventDefault()
     if (!editingStudent) return
 
+    const trimmedStudentId = editStudentId.trim()
+    const trimmedFirstName = editFirstName.trim()
+    const trimmedLastName = editLastName.trim()
+    if (!trimmedStudentId || !trimmedFirstName || !trimmedLastName) {
+      toast.error('กรุณากรอกรหัสนักเรียน ชื่อ และนามสกุลให้ครบถ้วน')
+      return
+    }
+
     const electiveValue = editElectiveSelect === '__OTHER__' ? editCustomElective.trim() : editElectiveSelect.trim()
 
     setIsSavingEdit(true)
@@ -346,19 +362,23 @@ export default function StudentsManagementPage() {
       await fetchApi(`/api/students/${editingStudent.id}`, {
         method: 'PUT',
         body: JSON.stringify({
-          studentId: editStudentId,
-          nationalId: editNationalId,
+          studentId: trimmedStudentId,
+          nationalId: editNationalId.trim(),
           prefix: editPrefix,
-          firstName: editFirstName,
-          lastName: editLastName,
+          firstName: trimmedFirstName,
+          lastName: trimmedLastName,
           roomId: editRoomId,
           seatNo: Number(editSeatNo),
           status: editStatus,
-          languageGroup: editLanguage,
+          languageGroup: editLanguage.trim(),
           electiveGroup: electiveValue
         })
       })
-      toast.success('แก้ไขข้อมูลนักเรียนสำเร็จ')
+      toast.success(
+        trimmedStudentId !== editingStudent.studentId
+          ? `เปลี่ยนรหัสนักเรียนเป็น ${trimmedStudentId} และจัดเรียงเลขที่ SGS สำเร็จ`
+          : 'แก้ไขข้อมูลนักเรียนสำเร็จ'
+      )
       setIsEditStudentModalOpen(false)
       setEditingStudent(null)
       loadStudents()
@@ -485,8 +505,13 @@ export default function StudentsManagementPage() {
     setIsUploading(true)
     try {
       const endpoint = importType === 'students' ? '/api/students/import' : '/api/advisors/import'
-      const res = await uploadFileApi<{ message: string }>(endpoint, uploadFile)
-      toast.success(res.message || 'นำเข้าข้อมูลสำเร็จ!')
+      const res = await uploadFileApi<{ message: string; result?: { sync?: { enrollmentsAdded?: number } } }>(endpoint, uploadFile)
+      const addedCourses = res.result?.sync?.enrollmentsAdded ?? 0
+      toast.success(
+        addedCourses > 0
+          ? `${res.message || 'นำเข้าข้อมูลสำเร็จ!'} (จัดเรียง SGS และซิงค์เข้า ${addedCourses} รายวิชา)`
+          : res.message || 'นำเข้าข้อมูลสำเร็จ!'
+      )
       setIsImportModalOpen(false)
       setUploadFile(null)
       loadStudents()
@@ -511,10 +536,38 @@ export default function StudentsManagementPage() {
     }
   }
 
+  // Reindex student seat numbers by SGS order (Male+Code -> Female+Code) and sync active courses
+  const handleReindexSGS = async () => {
+    setIsSyncingSGS(true)
+    try {
+      const res = await fetchApi<{
+        message: string
+        result?: {
+          reindexedStudents?: number
+          enrollmentsAdded?: number
+          enrollmentsUpdated?: number
+        }
+      }>('/api/students/reindex-sgs', {
+        method: 'POST',
+        body: JSON.stringify({ roomId: selectedRoom || '' })
+      })
+      const r = res.result
+      toast.success(
+        `เรียงเลขที่ SGS สำเร็จ ${r?.reindexedStudents ?? 0} คน (เพิ่มเข้าวิชา ${r?.enrollmentsAdded ?? 0}, อัปเดตเลขที่ ${r?.enrollmentsUpdated ?? 0})`
+      )
+      loadStudents()
+    } catch (err) {
+      toast.error((err as Error).message || 'ไม่สามารถจัดเรียงเลขที่ตาม SGS ได้')
+    } finally {
+      setIsSyncingSGS(false)
+    }
+  }
+
   return (
-    <DashboardShell
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC']}>
+      <DashboardShell
       title="จัดการบัญชีนักเรียน (Student Roster)"
-      description="ระบบจัดการข้อมูลหลัก ม.4 - ม.6 (NewTEA Master Data)"
+      description={`ระบบจัดการข้อมูลหลัก ม.4 - ม.6 (${shortSystemName} Master Data)`}
       badge={`${students.length} คน`}
       actions={
         <div className="flex items-center gap-1.5 sm:gap-2">
@@ -526,6 +579,20 @@ export default function StudentsManagementPage() {
           >
             <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
             <span className="hidden md:inline">เลื่อนชั้นปีการศึกษา</span>
+          </button>
+          <button
+            type="button"
+            onClick={handleReindexSGS}
+            disabled={isSyncingSGS}
+            className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0 disabled:opacity-50"
+            title={
+              selectedRoom
+                ? `จัดเรียงเลขที่ห้อง ${selectedRoom} ตามเกณฑ์ SGS (ชาย+รหัส → หญิง+รหัส) และซิงค์เข้าทุกรายวิชา`
+                : 'จัดเรียงเลขที่ทุกห้องตามเกณฑ์ SGS (ชาย+รหัส → หญิง+รหัส) และซิงค์เข้าทุกรายวิชา'
+            }
+          >
+            <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-500 ${isSyncingSGS ? 'animate-spin' : ''}`} />
+            <span className="hidden lg:inline">{selectedRoom ? `เรียง SGS ห้อง ${selectedRoom}` : 'เรียงเลขที่ SGS'}</span>
           </button>
           <button
             type="button"
@@ -547,19 +614,21 @@ export default function StudentsManagementPage() {
             <Upload className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-500" />
             <span className="hidden sm:inline">นำเข้าไฟล์</span>
           </button>
-          <button
-            type="button"
-            onClick={() => {
-              setScopeConfirmText('')
-              setScopeReason('')
-              setIsScopeModalOpen(true)
-            }}
-            className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-red-500/30 bg-red-500/5 hover:bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title="ลบข้อมูลนักเรียนตามห้อง ระดับชั้น หรือล้างระบบ"
-          >
-            <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="hidden lg:inline">ล้างระบบ</span>
-          </button>
+          {isSuperAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setScopeConfirmText('')
+                setScopeReason('')
+                setIsScopeModalOpen(true)
+              }}
+              className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-red-500/30 bg-red-500/5 hover:bg-red-500/10 text-red-600 dark:text-red-400 text-xs font-semibold transition-all cursor-pointer shrink-0"
+              title="ลบข้อมูลนักเรียนตามห้อง ระดับชั้น หรือล้างระบบ"
+            >
+              <Trash2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
+              <span className="hidden lg:inline">ล้างระบบ</span>
+            </button>
+          )}
         </div>
       }
     >
@@ -618,7 +687,7 @@ export default function StudentsManagementPage() {
                 }}
                 className="w-full px-3 py-2 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-all"
               >
-                <option value="">ทุกห้องเรียน (45 ห้อง)</option>
+                <option value="">ทุกห้องเรียน ({rooms.length || 48} ห้อง)</option>
                 {rooms.map((r) => (
                   <option key={r} value={r}>
                     ห้อง ม.{r}
@@ -656,8 +725,9 @@ export default function StudentsManagementPage() {
               >
                 <option value="">ทุกสถานะ</option>
                 <option value="ACTIVE">ปกติ (ACTIVE)</option>
-                <option value="TRANSFERRED">ย้ายห้อง (TRANSFERRED)</option>
+                <option value="TRANSFERRED">ย้ายออก/ย้ายสถานศึกษา (TRANSFERRED)</option>
                 <option value="RESIGNED">พ้นสภาพ/ลาออก (RESIGNED)</option>
+                <option value="SUSPENDED">พักเรียน (SUSPENDED)</option>
                 <option value="GRADUATED">จบการศึกษา (GRADUATED)</option>
               </select>
             </div>
@@ -755,13 +825,16 @@ export default function StudentsManagementPage() {
                             ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400'
                             : s.status === 'TRANSFERRED'
                             ? 'bg-amber-500/10 text-amber-600 dark:text-amber-400'
+                            : s.status === 'SUSPENDED'
+                            ? 'bg-orange-500/10 text-orange-600 dark:text-orange-400'
                             : s.status === 'GRADUATED'
                             ? 'bg-purple-500/10 text-purple-600 dark:text-purple-400 border border-purple-500/20'
                             : 'bg-red-500/10 text-red-600 dark:text-red-400'
                         }`}
                       >
                         {s.status === 'ACTIVE' && 'ปกติ'}
-                        {s.status === 'TRANSFERRED' && 'ย้ายห้อง'}
+                        {s.status === 'TRANSFERRED' && 'ย้ายออก'}
+                        {s.status === 'SUSPENDED' && 'พักเรียน'}
                         {s.status === 'GRADUATED' && 'จบการศึกษา'}
                         {s.status === 'RESIGNED' && 'พ้นสภาพ'}
                       </span>
@@ -978,19 +1051,20 @@ export default function StudentsManagementPage() {
                 </div>
               </div>
 
-              <div>
-                <label className="block text-muted-foreground mb-1 font-medium">สถานะ</label>
-                <select
-                  value={newStatus}
-                  onChange={(e) => setNewStatus(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-                >
-                  <option value="ACTIVE">ปกติ (ACTIVE)</option>
-                  <option value="TRANSFERRED">ย้ายห้อง (TRANSFERRED)</option>
-                  <option value="RESIGNED">พ้นสภาพ/ลาออก (RESIGNED)</option>
-                  <option value="GRADUATED">จบการศึกษา (GRADUATED)</option>
-                </select>
-              </div>
+                <div>
+                  <label className="block text-muted-foreground mb-1 font-medium">สถานะ</label>
+                  <select
+                    value={newStatus}
+                    onChange={(e) => setNewStatus(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+                  >
+                    <option value="ACTIVE">ปกติ (ACTIVE)</option>
+                    <option value="TRANSFERRED">ย้ายออก/ย้ายสถานศึกษา (TRANSFERRED)</option>
+                    <option value="RESIGNED">พ้นสภาพ/ลาออก (RESIGNED)</option>
+                    <option value="SUSPENDED">พักเรียน (SUSPENDED)</option>
+                    <option value="GRADUATED">จบการศึกษา (GRADUATED)</option>
+                  </select>
+                </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
                 <button
@@ -1173,10 +1247,16 @@ export default function StudentsManagementPage() {
                   className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
                 >
                   <option value="ACTIVE">ปกติ (ACTIVE)</option>
-                  <option value="TRANSFERRED">ย้ายห้อง (TRANSFERRED)</option>
+                  <option value="TRANSFERRED">ย้ายออก/ย้ายสถานศึกษา (TRANSFERRED)</option>
                   <option value="RESIGNED">พ้นสภาพ/ลาออก (RESIGNED)</option>
+                  <option value="SUSPENDED">พักเรียน (SUSPENDED)</option>
                   <option value="GRADUATED">จบการศึกษา (GRADUATED)</option>
                 </select>
+                {editStatus !== 'ACTIVE' && (
+                  <p className="mt-1.5 text-[11px] text-amber-600 dark:text-amber-400 leading-relaxed">
+                    นักเรียนสถานะย้ายออก/พ้นสภาพจะถูกตัดออกจากหน้ากรอกคะแนน ปพ.5 และรายงานในภาคเรียนปัจจุบันโดยอัตโนมัติ (ประวัติคะแนนเดิมยังถูกเก็บไว้ในระบบ)
+                  </p>
+                )}
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
@@ -1329,7 +1409,7 @@ export default function StudentsManagementPage() {
                     : 'text-muted-foreground hover:text-foreground'
                 }`}
               >
-                บัญชีนักเรียน (45 ห้อง)
+                บัญชีนักเรียน ({rooms.length || 48} ห้อง)
               </button>
               <button
                 type="button"
@@ -1670,414 +1750,27 @@ export default function StudentsManagementPage() {
         </div>
       )}
 
-      {/* Year-End Rollover Wizard Modal */}
-      {isRolloverModalOpen && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-2xl w-full shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
-            {/* Modal Header */}
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-2xl bg-purple-500/10 border border-purple-500/20 flex items-center justify-center text-purple-600 dark:text-purple-400">
-                  <RefreshCw className="w-5 h-5" />
-                </div>
-                <div>
-                  <h3 className="font-bold text-base text-foreground">
-                    ระบบเลื่อนชั้นปีการศึกษา (Year-End Rollover Wizard)
-                  </h3>
-                  <p className="text-xs text-muted-foreground">
-                    ดำเนินการเปลี่ยนผ่านปีการศึกษา: ม.6 จบการศึกษา, เลื่อนชั้น ม.4-ม.5, และรับ ม.4 ใหม่
-                  </p>
-                </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setIsRolloverModalOpen(false)}
-                className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-              >
-                <X className="w-5 h-5 shrink-0" />
-              </button>
-            </div>
-
-            {/* Step Navigation Tabs */}
-            <div className="grid grid-cols-4 gap-2 text-xs font-semibold">
-              <button
-                type="button"
-                onClick={() => setRolloverStep(1)}
-                className={`py-2 px-3 rounded-xl border text-center transition-all cursor-pointer ${
-                  rolloverStep === 1
-                    ? 'border-purple-500 bg-purple-500/10 text-purple-700 dark:text-purple-300'
-                    : 'border-border bg-background text-muted-foreground hover:bg-muted'
-                }`}
-              >
-                1. จบ ม.6
-              </button>
-              <button
-                type="button"
-                onClick={() => setRolloverStep(2)}
-                className={`py-2 px-3 rounded-xl border text-center transition-all cursor-pointer ${
-                  rolloverStep === 2
-                    ? 'border-purple-500 bg-purple-500/10 text-purple-700 dark:text-purple-300'
-                    : 'border-border bg-background text-muted-foreground hover:bg-muted'
-                }`}
-              >
-                2. เลื่อน ม.4-ม.5
-              </button>
-              <button
-                type="button"
-                onClick={() => setRolloverStep(3)}
-                className={`py-2 px-3 rounded-xl border text-center transition-all cursor-pointer ${
-                  rolloverStep === 3
-                    ? 'border-purple-500 bg-purple-500/10 text-purple-700 dark:text-purple-300'
-                    : 'border-border bg-background text-muted-foreground hover:bg-muted'
-                }`}
-              >
-                3. รับ ม.4 ใหม่
-              </button>
-              <button
-                type="button"
-                onClick={() => setRolloverStep(4)}
-                className={`py-2 px-3 rounded-xl border text-center transition-all cursor-pointer ${
-                  rolloverStep === 4
-                    ? 'border-purple-500 bg-purple-500/10 text-purple-700 dark:text-purple-300'
-                    : 'border-border bg-background text-muted-foreground hover:bg-muted'
-                }`}
-              >
-                4. เปิดปีใหม่
-              </button>
-            </div>
-
-            {/* Step 1: Graduate M.6 */}
-            {rolloverStep === 1 && (
-              <div className="space-y-4 text-xs">
-                {/* Stats Summary Cards */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                  <div className="p-3 rounded-2xl border border-purple-500/30 bg-purple-500/5 space-y-1">
-                    <span className="text-[11px] text-muted-foreground block">ม.6 ในห้องปกติ</span>
-                    <span className="text-xl font-bold font-mono text-purple-600 dark:text-purple-400">
-                      {rolloverPreview?.m6ActiveCount ?? '...'}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground block">คน (รอจบการศึกษา)</span>
-                  </div>
-                  <div className="p-3 rounded-2xl border border-border bg-card space-y-1">
-                    <span className="text-[11px] text-muted-foreground block">ม.5 ในห้องปกติ</span>
-                    <span className="text-xl font-bold font-mono text-foreground">
-                      {rolloverPreview?.m5ActiveCount ?? '...'}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground block">คน (รอขึ้น ม.6)</span>
-                  </div>
-                  <div className="p-3 rounded-2xl border border-border bg-card space-y-1">
-                    <span className="text-[11px] text-muted-foreground block">ม.4 ในห้องปกติ</span>
-                    <span className="text-xl font-bold font-mono text-foreground">
-                      {rolloverPreview?.m4ActiveCount ?? '...'}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground block">คน (รอขึ้น ม.5)</span>
-                  </div>
-                  <div className="p-3 rounded-2xl border border-border bg-card space-y-1">
-                    <span className="text-[11px] text-muted-foreground block">จบการศึกษาแล้ว</span>
-                    <span className="text-xl font-bold font-mono text-emerald-600 dark:text-emerald-400">
-                      {rolloverPreview?.graduatedCount ?? '...'}
-                    </span>
-                    <span className="text-[10px] text-muted-foreground block">คน (ศิษย์เก่า)</span>
-                  </div>
-                </div>
-
-                {/* Graduation Action Box */}
-                {(rolloverPreview?.m6ActiveCount ?? 0) > 0 ? (
-                  <div className="space-y-3 p-4 rounded-2xl border border-purple-500/30 bg-purple-500/5">
-                    <div className="flex items-start gap-2.5">
-                      <GraduationCap className="w-5 h-5 text-purple-600 dark:text-purple-400 shrink-0 mt-0.5" />
-                      <div className="space-y-1">
-                        <h4 className="font-bold text-foreground">
-                          อนุมัติจบการศึกษานักเรียนชั้น ม.6 ทั้งหมด ({rolloverPreview?.m6ActiveCount} คน)
-                        </h4>
-                        <p className="text-muted-foreground text-[11px] leading-relaxed">
-                          เมื่ออนุมัติ นักเรียน ม.6 ทั้งหมดจะเปลี่ยนสถานะเป็น <span className="font-semibold text-purple-600 dark:text-purple-400">จบการศึกษา (GRADUATED)</span> โดยประวัติผลการเรียนตลอด 3 ปี (ม.4 - ม.6) จะถูกเก็บรักษาไว้อย่างสมบูรณ์ 100% และห้อง 6.1 - 6.15 จะว่างลงเพื่อรองรับนักเรียน ม.5 ที่จะเลื่อนชั้นขึ้นมา
-                        </p>
-                      </div>
-                    </div>
-
-                    <div className="pt-2 border-t border-purple-500/20 space-y-1.5">
-                      <label className="block text-foreground font-semibold">ระบุหมายเหตุการจบการศึกษา:</label>
-                      <input
-                        type="text"
-                        value={graduationReason}
-                        onChange={(e) => setGraduationReason(e.target.value)}
-                        placeholder="จบการศึกษาตามหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน"
-                        className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-purple-500/30 text-xs"
-                      />
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleGraduateM6}
-                      disabled={isGraduatingM6}
-                      className="w-full py-2.5 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-98 text-white font-semibold flex items-center justify-center gap-2 shadow-xs shadow-purple-600/20 transition-all cursor-pointer disabled:opacity-50"
-                    >
-                      <GraduationCap className="w-4 h-4" />
-                      <span>{isGraduatingM6 ? 'กำลังบันทึกการจบการศึกษา...' : `ยืนยันอนุมัติจบการศึกษา ม.6 ทั้งหมด (${rolloverPreview?.m6ActiveCount} คน)`}</span>
-                    </button>
-                  </div>
-                ) : (
-                  <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
-                    <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold">
-                      <CheckCircle2 className="w-5 h-5 shrink-0" />
-                      <span>นักเรียนชั้น ม.6 จบการศึกษาเรียบร้อยแล้ว</span>
-                    </div>
-                    <p className="text-muted-foreground text-[11px]">
-                      ห้อง ม.6.1 ถึง ม.6.15 ว่างเรียบร้อยแล้ว พร้อมสำหรับเลื่อนนักเรียนชั้น ม.5 ขึ้นเป็น ม.6
-                    </p>
-                    <div className="pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setRolloverStep(2)}
-                        className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs"
-                      >
-                        <span>ไปขั้นตอนที่ 2: เลื่อนชั้น ม.4 และ ม.5</span>
-                        <ArrowRight className="w-4 h-4" />
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Step 2: Promote M.5 & M.4 */}
-            {rolloverStep === 2 && (
-              <div className="space-y-4 text-xs">
-                {!rolloverPreview?.canPromote ? (
-                  <div className="p-4 rounded-2xl border border-amber-500/30 bg-amber-500/5 space-y-2">
-                    <div className="flex items-center gap-2 text-amber-700 dark:text-amber-300 font-bold">
-                      <AlertTriangle className="w-5 h-5 shrink-0" />
-                      <span>ไม่สามารถเลื่อนชั้นได้ในขณะนี้</span>
-                    </div>
-                    <p className="text-muted-foreground text-[11px] leading-relaxed">
-                      {rolloverPreview?.promoteBlockReason || 'ยังมีนักเรียน ม.6 ค้างอยู่ในห้องเรียนปกติ กรุณาดำเนินการอนุมัติจบการศึกษา ม.6 ในขั้นตอนที่ 1 ให้เรียบร้อยก่อน'}
-                    </p>
-                    <div className="pt-2">
-                      <button
-                        type="button"
-                        onClick={() => setRolloverStep(1)}
-                        className="px-4 py-2 rounded-xl border border-border bg-card hover:bg-muted font-semibold cursor-pointer"
-                      >
-                        กลับไปขั้นตอนที่ 1: จบ ม.6
-                      </button>
-                    </div>
-                  </div>
-                ) : (
-                  <div className="space-y-3">
-                    <div className="grid grid-cols-2 gap-3">
-                      <div className="p-3.5 rounded-2xl border border-brand-500/30 bg-brand-500/5 space-y-1">
-                        <span className="text-[11px] font-semibold text-brand-700 dark:text-brand-300">
-                          เลื่อน ม.5 ➔ ม.6 (15 ห้อง)
-                        </span>
-                        <span className="text-2xl font-bold font-mono text-brand-600 dark:text-brand-400 block">
-                          {rolloverPreview.m5ActiveCount} คน
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">
-                          ห้อง 5.1-5.15 ปรับเป็น 6.1-6.15
-                        </span>
-                      </div>
-                      <div className="p-3.5 rounded-2xl border border-brand-500/30 bg-brand-500/5 space-y-1">
-                        <span className="text-[11px] font-semibold text-brand-700 dark:text-brand-300">
-                          เลื่อน ม.4 ➔ ม.5 (15 ห้อง)
-                        </span>
-                        <span className="text-2xl font-bold font-mono text-brand-600 dark:text-brand-400 block">
-                          {rolloverPreview.m4ActiveCount} คน
-                        </span>
-                        <span className="text-[10px] text-muted-foreground">
-                          ห้อง 4.1-4.15 ปรับเป็น 5.1-5.15
-                        </span>
-                      </div>
-                    </div>
-
-                    <div className="p-4 rounded-2xl border border-border bg-muted/40 space-y-3">
-                      <div className="space-y-1">
-                        <h4 className="font-bold text-foreground">
-                          การเลื่อนชั้นปีการศึกษาแบบ 1-to-1 (ห้องเดิม)
-                        </h4>
-                        <p className="text-muted-foreground text-[11px] leading-relaxed">
-                          ระบบจะเลื่อนห้องเรียนให้อัตโนมัติในฐานข้อมูลแบบ Transaction ที่ปลอดภัย:
-                          <br />• ม.5.1 ถึง ม.5.15 ➔ เลื่อนเป็น ม.6.1 ถึง ม.6.15
-                          <br />• ม.4.1 ถึง ม.4.15 ➔ เลื่อนเป็น ม.5.1 ถึง ม.5.15
-                          <br />• คงเลขที่, วิชาเลือก, และกลุ่มภาษาเดิม พร้อมบันทึกประวัติ Audit Trail
-                        </p>
-                      </div>
-
-                      <div className="pt-2 border-t border-border space-y-1.5">
-                        <label className="block text-foreground font-semibold">หมายเหตุการเลื่อนชั้น:</label>
-                        <input
-                          type="text"
-                          value={promotionReason}
-                          onChange={(e) => setPromotionReason(e.target.value)}
-                          placeholder="เลื่อนชั้นปีการศึกษา (5.x -> 6.x, 4.x -> 5.x)"
-                          className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 text-xs"
-                        />
-                      </div>
-
-                      {rolloverPreview.m5ActiveCount > 0 || rolloverPreview.m4ActiveCount > 0 ? (
-                        <button
-                          type="button"
-                          onClick={handlePromoteStudents}
-                          disabled={isPromoting}
-                          className="w-full py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white font-semibold flex items-center justify-center gap-2 shadow-xs transition-all cursor-pointer disabled:opacity-50"
-                        >
-                          <RefreshCw className="w-4 h-4" />
-                          <span>{isPromoting ? 'กำลังดำเนินการเลื่อนชั้น...' : `ยืนยันเลื่อนชั้นปีการศึกษา (${rolloverPreview.m5ActiveCount + rolloverPreview.m4ActiveCount} คน)`}</span>
-                        </button>
-                      ) : (
-                        <div className="flex items-center justify-between p-3 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300">
-                          <span className="font-semibold flex items-center gap-1.5">
-                            <CheckCircle2 className="w-4 h-4" />
-                            เลื่อนชั้นเรียบร้อยแล้ว หรือไม่มีนักเรียนที่ต้องเลื่อน
-                          </span>
-                          <button
-                            type="button"
-                            onClick={() => setRolloverStep(3)}
-                            className="px-3 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs flex items-center gap-1 cursor-pointer"
-                          >
-                            <span>ไปขั้นตอนที่ 3: รับ ม.4 ใหม่</span>
-                            <ArrowRight className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      )}
-                    </div>
-                  </div>
-                )}
-              </div>
-            )}
-
-            {/* Step 3: New Intake M.4 */}
-            {rolloverStep === 3 && (
-              <div className="space-y-4 text-xs">
-                <div className="p-4 rounded-2xl border border-emerald-500/30 bg-emerald-500/5 space-y-2">
-                  <div className="flex items-center gap-2 text-emerald-700 dark:text-emerald-300 font-bold">
-                    <CheckCircle2 className="w-5 h-5 shrink-0" />
-                    <span>ห้องเรียน ม.4.1 ถึง ม.4.15 ว่างพร้อมรับนักเรียนใหม่แล้ว!</span>
-                  </div>
-                  <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    ขณะนี้นักเรียน ม.4 เดิมได้เลื่อนขึ้นไปอยู่ ม.5 เรียบร้อยแล้ว ฝ่ายทะเบียนสามารถนำเข้าไฟล์รายชื่อนักเรียนใหม่ ม.4.1 ถึง ม.4.15 (~450 คน) เข้าสู่ระบบ NewTEA ได้ทันที
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <div className="p-4 rounded-2xl border border-border bg-card space-y-2.5 flex flex-col justify-between">
-                    <div className="space-y-1">
-                      <span className="font-bold text-foreground flex items-center gap-1.5">
-                        <Download className="w-4 h-4 text-brand-500" />
-                        แม่แบบไฟล์ Excel สำหรับ ม.4 ใหม่
-                      </span>
-                      <p className="text-muted-foreground text-[11px] leading-relaxed">
-                        ดาวน์โหลดเทมเพลตรายชื่อนักเรียน พร้อมคอลัมน์เลขประจำตัว, คำนำหน้า, ชื่อ-สกุล, ห้อง (4.1-4.15), เลขที่, ภาษาที่ 3, และวิชาเลือก
-                      </p>
-                    </div>
-                    <a
-                      href="/api/students/template.xlsx"
-                      download="Template_นักเรียน_NewTEA.xlsx"
-                      className="w-full py-2 px-3 rounded-xl border border-border hover:bg-muted font-semibold flex items-center justify-center gap-1.5 text-center text-foreground transition-all"
-                    >
-                      <Download className="w-3.5 h-3.5" />
-                      <span>ดาวน์โหลดแม่แบบ Excel</span>
-                    </a>
-                  </div>
-
-                  <div className="p-4 rounded-2xl border border-brand-500/30 bg-brand-500/5 space-y-2.5 flex flex-col justify-between">
-                    <div className="space-y-1">
-                      <span className="font-bold text-foreground flex items-center gap-1.5">
-                        <Upload className="w-4 h-4 text-brand-500" />
-                        นำเข้าไฟล์รายชื่อนักเรียน ม.4
-                      </span>
-                      <p className="text-muted-foreground text-[11px] leading-relaxed">
-                        เปิดหน้าต่างอัปโหลดไฟล์ Excel/CSV เพื่อนำเข้านักเรียนใหม่ ม.4 เข้าสู่ระบบทันที
-                      </p>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setImportType('students')
-                        setIsImportModalOpen(true)
-                      }}
-                      className="w-full py-2 px-3 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold flex items-center justify-center gap-1.5 transition-all cursor-pointer shadow-xs"
-                    >
-                      <Upload className="w-3.5 h-3.5" />
-                      <span>เปิดหน้าต่างนำเข้าไฟล์นักเรียน</span>
-                    </button>
-                  </div>
-                </div>
-
-                <div className="pt-2 flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setRolloverStep(4)}
-                    className="px-4 py-2 rounded-xl bg-purple-600 hover:bg-purple-700 text-white font-semibold flex items-center gap-1.5 cursor-pointer shadow-xs"
-                  >
-                    <span>ไปขั้นตอนที่ 4: แต่งตั้งครูที่ปรึกษา & เปิดปีใหม่</span>
-                    <ArrowRight className="w-4 h-4" />
-                  </button>
-                </div>
-              </div>
-            )}
-
-            {/* Step 4: Finalize Year & Term */}
-            {rolloverStep === 4 && (
-              <div className="space-y-4 text-xs">
-                <div className="p-4 rounded-2xl border border-purple-500/30 bg-purple-500/5 space-y-1">
-                  <h4 className="font-bold text-foreground flex items-center gap-1.5">
-                    <Sparkles className="w-4 h-4 text-purple-600 dark:text-purple-400" />
-                    ขั้นตอนสุดท้ายในการเปลี่ยนปีการศึกษา
-                  </h4>
-                  <p className="text-muted-foreground text-[11px] leading-relaxed">
-                    หลังจากเลื่อนชั้นและนำเข้านักเรียนเรียบร้อยแล้ว ให้ดำเนินการ 2 ส่วนนี้เพื่อเริ่มปีการศึกษาใหม่อย่างสมบูรณ์:
-                  </p>
-                </div>
-
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <a
-                    href="/admin/advisors"
-                    className="p-4 rounded-2xl border border-border bg-card hover:bg-muted/40 transition-all space-y-2 block"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-foreground flex items-center gap-1.5">
-                        <Users className="w-4 h-4 text-brand-500" />
-                        1. แต่งตั้งครูที่ปรึกษา 45 ห้อง
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-muted-foreground" />
-                    </div>
-                    <p className="text-muted-foreground text-[11px] leading-relaxed">
-                      อัปเดตคำสั่งแต่งตั้งครูที่ปรึกษาประจำห้อง 4.1 ถึง 6.15 (1-3 ท่านต่อห้อง) สำหรับปีการศึกษาใหม่
-                    </p>
-                  </a>
-
-                  <a
-                    href="/admin/terms"
-                    className="p-4 rounded-2xl border border-border bg-card hover:bg-muted/40 transition-all space-y-2 block"
-                  >
-                    <div className="flex items-center justify-between">
-                      <span className="font-bold text-foreground flex items-center gap-1.5">
-                        <RefreshCw className="w-4 h-4 text-purple-500" />
-                        2. เปิดปีการศึกษาใหม่ (Activate)
-                      </span>
-                      <ArrowRight className="w-3.5 h-3.5 text-muted-foreground" />
-                    </div>
-                    <p className="text-muted-foreground text-[11px] leading-relaxed">
-                      สร้างปีการศึกษาใหม่ เช่น 2569 ภาคเรียนที่ 1 และกด &quot;ตั้งเป็นภาคเรียนปัจจุบัน&quot; เพื่อให้ครูเริ่มสร้างรายวิชาได้ทันที
-                    </p>
-                  </a>
-                </div>
-
-                <div className="pt-3 border-t border-border flex justify-end">
-                  <button
-                    type="button"
-                    onClick={() => setIsRolloverModalOpen(false)}
-                    className="px-5 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold transition-all cursor-pointer shadow-xs"
-                  >
-                    เสร็จสิ้นการเลื่อนชั้นปีการศึกษา
-                  </button>
-                </div>
-              </div>
-            )}
-          </div>
-        </div>
-      )}
-    </DashboardShell>
+      <RolloverModal
+        isOpen={isRolloverModalOpen}
+        onClose={() => setIsRolloverModalOpen(false)}
+        rolloverStep={rolloverStep}
+        setRolloverStep={setRolloverStep}
+        rolloverPreview={rolloverPreview}
+        graduationReason={graduationReason}
+        setGraduationReason={setGraduationReason}
+        isGraduatingM6={isGraduatingM6}
+        onGraduateM6={handleGraduateM6}
+        promotionReason={promotionReason}
+        setPromotionReason={setPromotionReason}
+        isPromoting={isPromoting}
+        onPromoteStudents={handlePromoteStudents}
+        shortSystemName={shortSystemName}
+        onOpenImportStudents={() => {
+          setImportType('students')
+          setIsImportModalOpen(true)
+        }}
+      />
+      </DashboardShell>
+    </RoleGuard>
   )
 }

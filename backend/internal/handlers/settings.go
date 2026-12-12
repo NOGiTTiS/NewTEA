@@ -5,14 +5,24 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
+	"sync"
 	"time"
 
 	"newtea-backend/internal/database"
 	"newtea-backend/internal/models"
 
 	"github.com/gofiber/fiber/v2"
+	"github.com/google/uuid"
 	"gorm.io/gorm"
+)
+
+var (
+	criteriaCacheMu     sync.RWMutex
+	criteriaCache       *AssessmentCriteriaConfig
+	criteriaCacheExpiry time.Time
+	hexColorRegex       = regexp.MustCompile(`^#[0-9a-fA-F]{6}$`)
 )
 
 // AssessmentAspectCriteria defines threshold settings for an individual aspect
@@ -75,8 +85,20 @@ func GetDefaultAssessmentCriteria() AssessmentCriteriaConfig {
 	}
 }
 
-// LoadCurrentAssessmentCriteria loads config from DB or returns defaults
+// LoadCurrentAssessmentCriteria loads config from DB (with short in-memory cache) or returns defaults
 func LoadCurrentAssessmentCriteria() AssessmentCriteriaConfig {
+	criteriaCacheMu.RLock()
+	if criteriaCache != nil && time.Now().Before(criteriaCacheExpiry) {
+		cfg := *criteriaCache
+		criteriaCacheMu.RUnlock()
+		return cfg
+	}
+	criteriaCacheMu.RUnlock()
+
+	if database.DB == nil {
+		return GetDefaultAssessmentCriteria()
+	}
+
 	var setting models.SystemSetting
 	err := database.DB.Where("key = ?", "assessment_criteria").First(&setting).Error
 	if err != nil {
@@ -87,6 +109,11 @@ func LoadCurrentAssessmentCriteria() AssessmentCriteriaConfig {
 	if err := json.Unmarshal([]byte(setting.Value), &config); err != nil {
 		return GetDefaultAssessmentCriteria()
 	}
+
+	criteriaCacheMu.Lock()
+	criteriaCache = &config
+	criteriaCacheExpiry = time.Now().Add(30 * time.Second)
+	criteriaCacheMu.Unlock()
 	return config
 }
 
@@ -102,13 +129,38 @@ func GetAssessmentCriteria(c *fiber.Ctx) error {
 func UpdateAssessmentCriteria(c *fiber.Ctx) error {
 	var input AssessmentCriteriaConfig
 	if err := c.BodyParser(&input); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body: " + err.Error()})
+		return c.Status(400).JSON(fiber.Map{"error": "ข้อมูลคำขอไม่ถูกต้อง"})
 	}
 
 	// Enforce valid item counts
 	input.Desirable.ItemCount = 8
 	input.Reading.ItemCount = 5
 	input.Competency.ItemCount = 5
+	if input.Desirable.DefaultLevel < 1 || input.Desirable.DefaultLevel > 3 {
+		input.Desirable.DefaultLevel = 3
+	}
+	if input.Reading.DefaultLevel < 1 || input.Reading.DefaultLevel > 3 {
+		input.Reading.DefaultLevel = 3
+	}
+	if input.Competency.DefaultLevel < 1 || input.Competency.DefaultLevel > 3 {
+		input.Competency.DefaultLevel = 3
+	}
+
+	// Validate thresholds monotonicity and bounds (0..4) and special grade levels (0..3)
+	for _, aspect := range []AssessmentAspectCriteria{input.Desirable, input.Reading, input.Competency} {
+		if aspect.ExcellentMinGrade < 0 || aspect.ExcellentMinGrade > 4 ||
+			aspect.GoodMinGrade < 0 || aspect.GoodMinGrade > 4 ||
+			aspect.PassMinGrade < 0 || aspect.PassMinGrade > 4 {
+			return c.Status(400).JSON(fiber.Map{"error": "เกณฑ์ระดับคะแนนต้องอยู่ระหว่าง 0.0 ถึง 4.0"})
+		}
+		if aspect.ExcellentMinGrade < aspect.GoodMinGrade || aspect.GoodMinGrade < aspect.PassMinGrade {
+			return c.Status(400).JSON(fiber.Map{"error": "เกณฑ์ดีเยี่ยมต้องมากกว่าหรือเท่ากับดี และดีต้องมากกว่าหรือเท่ากับผ่าน"})
+		}
+	}
+	if input.SpecialGradeRules.MsLevel < 0 || input.SpecialGradeRules.MsLevel > 3 ||
+		input.SpecialGradeRules.RLevel < 0 || input.SpecialGradeRules.RLevel > 3 {
+		return c.Status(400).JSON(fiber.Map{"error": "ระดับผลการประเมินพิเศษ (มส, ร) ต้องอยู่ระหว่าง 0 ถึง 3"})
+	}
 
 	if input.Mode == "" {
 		input.Mode = "GRADE_BASED"
@@ -116,7 +168,7 @@ func UpdateAssessmentCriteria(c *fiber.Ctx) error {
 
 	bytes, err := json.MarshalIndent(input, "", "  ")
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to serialize criteria config"})
+		return internalError(c, 500, "ไม่สามารถประมวลผลข้อมูลเกณฑ์การประเมินได้", err)
 	}
 
 	var setting models.SystemSetting
@@ -129,17 +181,22 @@ func UpdateAssessmentCriteria(c *fiber.Ctx) error {
 			UpdatedAt:   time.Now(),
 		}
 		if err := database.DB.Create(&setting).Error; err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": "Failed to create setting: " + err.Error()})
+			return internalError(c, 500, "ไม่สามารถสร้างการตั้งค่าเกณฑ์การประเมินได้", err)
 		}
 	} else if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Database error: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถเข้าถึงฐานข้อมูลได้", err)
 	} else {
 		setting.Value = string(bytes)
 		setting.UpdatedAt = time.Now()
 		if err := database.DB.Save(&setting).Error; err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": "Failed to update setting: " + err.Error()})
+			return internalError(c, 500, "ไม่สามารถบันทึกเกณฑ์การประเมินได้", err)
 		}
 	}
+
+	criteriaCacheMu.Lock()
+	criteriaCache = &input
+	criteriaCacheExpiry = time.Now().Add(30 * time.Second)
+	criteriaCacheMu.Unlock()
 
 	return c.JSON(fiber.Map{
 		"message":  "บันทึกเกณฑ์การประเมิน 3 ด้านสำเร็จ",
@@ -151,8 +208,11 @@ func UpdateAssessmentCriteria(c *fiber.Ctx) error {
 func GetPublicSettings(c *fiber.Ctx) error {
 	publicKeys := []string{
 		"system_name",
+		"system_detail",
 		"school_name",
 		"school_address",
+		"director_name",
+		"director_title",
 		"site_copyright",
 		"theme_primary_color",
 		"theme_auto_color_enabled",
@@ -169,7 +229,7 @@ func GetPublicSettings(c *fiber.Ctx) error {
 
 	var settings []models.SystemSetting
 	if err := database.DB.Where("key IN ?", publicKeys).Find(&settings).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch settings: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถโหลดข้อมูลการตั้งค่าสาธารณะได้", err)
 	}
 
 	result := make(map[string]string)
@@ -181,8 +241,17 @@ func GetPublicSettings(c *fiber.Ctx) error {
 	if _, ok := result["system_name"]; !ok {
 		result["system_name"] = "NewTEA - Triam Evaluation & Assessment"
 	}
+	if _, ok := result["system_detail"]; !ok {
+		result["system_detail"] = "ระบบบันทึกผลการเรียนประจำรายวิชา โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ"
+	}
 	if _, ok := result["school_name"]; !ok {
 		result["school_name"] = "โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ"
+	}
+	if _, ok := result["director_name"]; !ok {
+		result["director_name"] = "นายยงค์ยุทธ รุ่งแจ้ง"
+	}
+	if _, ok := result["director_title"]; !ok {
+		result["director_title"] = "ผู้อำนวยการโรงเรียนเตรียมอุดมศึกษา ภาคเหนือ"
 	}
 	if _, ok := result["theme_primary_color"]; !ok {
 		result["theme_primary_color"] = "#5f06c4"
@@ -201,7 +270,7 @@ func GetPublicSettings(c *fiber.Ctx) error {
 func GetAllSettings(c *fiber.Ctx) error {
 	var settings []models.SystemSetting
 	if err := database.DB.Find(&settings).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch settings: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถโหลดข้อมูลการตั้งค่าระบบได้", err)
 	}
 
 	result := make(map[string]string)
@@ -215,34 +284,92 @@ func GetAllSettings(c *fiber.Ctx) error {
 	})
 }
 
-// UpdateSystemSettings updates or inserts multiple system settings from a key-value map
+// UpdateSystemSettings updates or inserts whitelisted system settings from a key-value map
 func UpdateSystemSettings(c *fiber.Ctx) error {
 	var input map[string]string
 	if err := c.BodyParser(&input); err != nil {
-		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body: " + err.Error()})
+		return c.Status(400).JSON(fiber.Map{"error": "ข้อมูลคำขอไม่ถูกต้อง"})
+	}
+
+	allowedKeys := map[string]bool{
+		"system_name":              true,
+		"system_detail":            true,
+		"school_name":              true,
+		"school_address":           true,
+		"director_name":            true,
+		"director_title":           true,
+		"site_copyright":           true,
+		"theme_primary_color":      true,
+		"theme_auto_color_enabled": true,
+		"theme_day_color_sun":      true,
+		"theme_day_color_mon":      true,
+		"theme_day_color_tue":      true,
+		"theme_day_color_wed":      true,
+		"theme_day_color_thu":      true,
+		"theme_day_color_fri":      true,
+		"theme_day_color_sat":      true,
+		"site_logo":                true,
+		"site_favicon":             true,
+	}
+
+	sanitized := make(map[string]string, len(input))
+	for k, v := range input {
+		if !allowedKeys[k] {
+			return c.Status(400).JSON(fiber.Map{"error": fmt.Sprintf("ไม่อนุญาตให้แก้ไขการตั้งค่า '%s' ผ่านจุดเชื่อมต่อนี้", k)})
+		}
+		trimmed := strings.TrimSpace(v)
+		if len(trimmed) > 2048 {
+			return c.Status(400).JSON(fiber.Map{"error": fmt.Sprintf("ค่าของการตั้งค่า '%s' ยาวเกินกำหนด", k)})
+		}
+		if strings.HasPrefix(k, "theme_") && k != "theme_auto_color_enabled" {
+			if !hexColorRegex.MatchString(trimmed) {
+				return c.Status(400).JSON(fiber.Map{"error": fmt.Sprintf("รหัสสี '%s' ต้องอยู่ในรูปแบบ #RRGGBB", k)})
+			}
+		}
+		if k == "theme_auto_color_enabled" && trimmed != "true" && trimmed != "false" {
+			return c.Status(400).JSON(fiber.Map{"error": "theme_auto_color_enabled ต้องเป็น true หรือ false"})
+		}
+		if k == "site_logo" || k == "site_favicon" {
+			if trimmed != "" && !strings.HasPrefix(trimmed, "/uploads/") && !strings.HasPrefix(trimmed, "https://") && !strings.HasPrefix(trimmed, "http://") && !strings.HasPrefix(trimmed, "/") {
+				return c.Status(400).JSON(fiber.Map{"error": fmt.Sprintf("URL ของ '%s' ไม่ปลอดภัย", k)})
+			}
+		}
+		sanitized[k] = trimmed
 	}
 
 	now := time.Now()
-	for k, v := range input {
-		var setting models.SystemSetting
-		err := database.DB.Where("key = ?", k).First(&setting).Error
-		if err == gorm.ErrRecordNotFound {
-			setting = models.SystemSetting{
-				Key:       k,
-				Value:     v,
-				UpdatedAt: now,
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		for k, v := range sanitized {
+			var setting models.SystemSetting
+			err := tx.Where("key = ?", k).First(&setting).Error
+			if err == gorm.ErrRecordNotFound {
+				setting = models.SystemSetting{
+					Key:       k,
+					Value:     v,
+					UpdatedAt: now,
+				}
+				if err := tx.Create(&setting).Error; err != nil {
+					return err
+				}
+			} else if err != nil {
+				return err
+			} else {
+				setting.Value = v
+				setting.UpdatedAt = now
+				if err := tx.Save(&setting).Error; err != nil {
+					return err
+				}
 			}
-			database.DB.Create(&setting)
-		} else if err == nil {
-			setting.Value = v
-			setting.UpdatedAt = now
-			database.DB.Save(&setting)
 		}
+		return nil
+	})
+	if err != nil {
+		return internalError(c, 500, "ไม่สามารถบันทึกการตั้งค่าระบบได้", err)
 	}
 
 	return c.JSON(fiber.Map{
 		"message":  "บันทึกการตั้งค่าระบบเรียบร้อยแล้ว",
-		"settings": input,
+		"settings": sanitized,
 	})
 }
 
@@ -258,36 +385,48 @@ func UploadSettingImage(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "ขนาดไฟล์เกินกำหนด (สูงสุด 5MB)"})
 	}
 
-	// Validate extension
+	// Validate extension (SVG disallowed to prevent Stored XSS)
 	ext := strings.ToLower(filepath.Ext(file.Filename))
 	allowedExts := map[string]bool{
 		".png":  true,
 		".jpg":  true,
 		".jpeg": true,
-		".svg":  true,
 		".webp": true,
 		".ico":  true,
 		".gif":  true,
 	}
 	if !allowedExts[ext] {
-		return c.Status(400).JSON(fiber.Map{"error": "รองรับเฉพาะไฟล์รูปภาพ (PNG, JPG, JPEG, SVG, WEBP, ICO, GIF)"})
+		return c.Status(400).JSON(fiber.Map{"error": "รองรับเฉพาะไฟล์รูปภาพ (PNG, JPG, JPEG, WEBP, ICO, GIF)"})
 	}
 
-	imageType := strings.TrimSpace(c.FormValue("type"))
-	if imageType == "" {
+	if _, validMagic := detectUploadMagicBytes(file, allowedExts); !validMagic {
+		return c.Status(400).JSON(fiber.Map{"error": "เนื้อหาไฟล์ไม่ตรงกับนามสกุลรูปภาพที่อนุญาต"})
+	}
+
+	// Whitelist imageType strictly to prevent path traversal
+	imageType := strings.ToLower(strings.TrimSpace(c.FormValue("type")))
+	switch imageType {
+	case "logo", "favicon", "branding":
+	case "":
 		imageType = "branding"
+	default:
+		return c.Status(400).JSON(fiber.Map{"error": "ประเภทไฟล์รูปภาพไม่ถูกต้อง (รองรับเฉพาะ logo, favicon, branding)"})
 	}
 
-	brandingDir := filepath.Join(".", "uploads", "branding")
-	if err := os.MkdirAll(brandingDir, os.ModePerm); err != nil {
+	uploadBase := strings.TrimSpace(os.Getenv("UPLOAD_DIR"))
+	if uploadBase == "" {
+		uploadBase = "uploads"
+	}
+	brandingDir := filepath.Join(uploadBase, "branding")
+	if err := os.MkdirAll(brandingDir, 0755); err != nil {
 		return c.Status(500).JSON(fiber.Map{"error": "ไม่สามารถสร้างโฟลเดอร์สำหรับจัดเก็บไฟล์ได้"})
 	}
 
-	cleanFileName := fmt.Sprintf("%s_%d%s", imageType, time.Now().UnixNano(), ext)
+	cleanFileName := fmt.Sprintf("%s_%s%s", imageType, uuid.New().String(), ext)
 	targetPath := filepath.Join(brandingDir, cleanFileName)
 
 	if err := c.SaveFile(file, targetPath); err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "ไม่สามารถบันทึกไฟล์รูปภาพได้: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถบันทึกไฟล์รูปภาพได้", err)
 	}
 
 	relPath := "/uploads/branding/" + cleanFileName

@@ -2,8 +2,8 @@
 
 import * as React from 'react'
 import Link from 'next/link'
-import { useRouter } from 'next/navigation'
 import { useSession } from '@/lib/auth-client'
+import { useBrandingStore } from '@/lib/branding-store'
 import { ShieldAlert, ArrowLeft, LogIn, RefreshCw } from 'lucide-react'
 
 interface RoleGuardProps {
@@ -12,8 +12,8 @@ interface RoleGuardProps {
 }
 
 export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
-  const router = useRouter()
   const { data: session, isPending } = useSession()
+  const { shortSystemName } = useBrandingStore()
 
   // 1. Loading State
   if (isPending) {
@@ -38,7 +38,7 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
               กรุณาเข้าสู่ระบบก่อนเข้าใช้งาน
             </h2>
             <p className="text-xs sm:text-sm text-muted-foreground">
-              หน้านี้สงวนสิทธิ์เฉพาะครูและบุคลากรที่เข้าสู่ระบบ NewTEA เรียบร้อยแล้ว
+              หน้านี้สงวนสิทธิ์เฉพาะครูและบุคลากรที่เข้าสู่ระบบ {shortSystemName} เรียบร้อยแล้ว
             </p>
           </div>
           <div className="pt-2 flex flex-col sm:flex-row items-center gap-2.5">
@@ -65,8 +65,8 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
   // 3. Role Authorization Check
   const userRole = (session.user as { role?: string }).role || 'TEACHER'
 
-  // ADMIN always passes
-  if (userRole.toUpperCase() === 'ADMIN') {
+  // SUPER_ADMIN always passes (ADMIN must be explicitly listed in allowedRoles)
+  if (userRole.toUpperCase() === 'SUPER_ADMIN') {
     return <>{children}</>
   }
 

@@ -18,7 +18,7 @@ export function compareRooms(a: string, b: string): number {
 }
 
 /**
- * จัดเรียงรายการห้องเรียนตามลำดับตัวเลข 4.1 -> 4.2 ... 4.15, 6.1 -> 6.15
+ * จัดเรียงรายการห้องเรียนตามลำดับตัวเลข 4.1 -> 4.2 ... 4.16, 6.1 -> 6.16
  */
 export function sortRooms(rooms: string[]): string[] {
   return [...rooms].sort(compareRooms)

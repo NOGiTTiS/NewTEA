@@ -5,8 +5,10 @@ import { DashboardShell } from '@/components/dashboard-shell'
 import { RoleGuard } from '@/components/role-guard'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
+import { useSession } from '@/lib/auth-client'
 import { fetchApi } from '@/lib/api'
-import { compareRooms, sortRooms } from '@/lib/utils'
+import { compareRooms } from '@/lib/utils'
+import { useBrandingStore } from '@/lib/branding-store'
 import {
   DoorOpen,
   Plus,
@@ -15,12 +17,9 @@ import {
   UserCheck,
   Search,
   AlertCircle,
-  CheckCircle2,
   ShieldAlert,
   ArrowRight,
-  X,
-  Layers,
-  GraduationCap
+  X
 } from 'lucide-react'
 import { toast } from 'sonner'
 import Link from 'next/link'
@@ -35,6 +34,7 @@ interface RoomItem {
 }
 
 export default function RoomsManagementPage() {
+  const { shortSystemName } = useBrandingStore()
   const [rooms, setRooms] = React.useState<RoomItem[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
 
@@ -42,13 +42,18 @@ export default function RoomsManagementPage() {
   const [selectedGrade, setSelectedGrade] = React.useState<string>('ALL')
   const [searchQuery, setSearchQuery] = React.useState<string>('')
   const [currentPage, setCurrentPage] = React.useState(1)
-  const [pageSize, setPageSize] = React.useState(15)
+  const [pageSize, setPageSize] = React.useState(16)
 
   // Add Room Modal State
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false)
   const [newGradeLevel, setNewGradeLevel] = React.useState<number>(4)
-  const [newRoomNumber, setNewRoomNumber] = React.useState<number>(16)
+  const [newRoomNumber, setNewRoomNumber] = React.useState<number>(17)
   const [isSubmittingAdd, setIsSubmittingAdd] = React.useState(false)
+
+  const { data: session } = useSession()
+  const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
+  const isSuperAdmin = userRole === 'SUPER_ADMIN'
+  const canManageRooms = isSuperAdmin || userRole === 'ADMIN'
 
   // Delete Room Modal State
   const [deletingRoom, setDeletingRoom] = React.useState<RoomItem | null>(null)
@@ -72,11 +77,22 @@ export default function RoomsManagementPage() {
   }, [])
 
   React.useEffect(() => {
-    loadRooms()
-  }, [loadRooms])
+    if (!canManageRooms) return
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadRooms()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [canManageRooms, loadRooms])
 
   // Suggest next room number when grade changes
-  React.useEffect(() => {
+  const [prevRoomsLen, setPrevRoomsLen] = React.useState(rooms.length)
+  const [prevGradeLevel, setPrevGradeLevel] = React.useState(newGradeLevel)
+  if (prevRoomsLen !== rooms.length || prevGradeLevel !== newGradeLevel) {
+    setPrevRoomsLen(rooms.length)
+    setPrevGradeLevel(newGradeLevel)
     const gradeRooms = rooms.filter((r) => r.gradeLevel === newGradeLevel)
     if (gradeRooms.length > 0) {
       const maxRoomNum = Math.max(...gradeRooms.map((r) => r.roomNumber))
@@ -84,7 +100,7 @@ export default function RoomsManagementPage() {
     } else {
       setNewRoomNumber(1)
     }
-  }, [newGradeLevel, rooms])
+  }
 
   // Handle Add Room
   const handleCreateRoom = async (e: React.FormEvent) => {
@@ -167,7 +183,7 @@ export default function RoomsManagementPage() {
   const totalStudents = rooms.reduce((acc, r) => acc + (r.studentCount || 0), 0)
 
   return (
-    <RoleGuard allowedRoles={['ADMIN']}>
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
         title="จัดการห้องเรียน (Classrooms)"
         description="บริหารจัดการโครงสร้างห้องเรียน (เปิดห้องเรียนเพิ่ม หรือลดห้องเรียน) โรงเรียนเตรียมอุดมศึกษาภาคเหนือ"
@@ -177,7 +193,7 @@ export default function RoomsManagementPage() {
             <button
               type="button"
               onClick={() => setIsAddModalOpen(true)}
-              className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
+              className="flex items-center gap-1 px-3 py-2 sm:px-4 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
               <span className="hidden sm:inline">เปิดห้องเรียนใหม่</span>
@@ -186,226 +202,232 @@ export default function RoomsManagementPage() {
           </div>
         }
       >
-        {/* Stat Cards Overview */}
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3.5">
-          <div className="p-4 rounded-2xl border border-border bg-card shadow-2xs space-y-1">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-              <span>ห้องเรียนทั้งหมด</span>
-              <DoorOpen className="w-4 h-4 text-brand-500" />
+        <div className="space-y-6">
+          {/* Stat Cards Overview */}
+          <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 sm:gap-5">
+            <div className="p-4.5 sm:p-5 rounded-2xl border border-border bg-card shadow-xs space-y-1.5">
+              <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
+                <span>ห้องเรียนทั้งหมด</span>
+                <DoorOpen className="w-4 h-4 text-brand-500" />
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold text-foreground">
+                {rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                นักเรียนทั้งหมด {totalStudents.toLocaleString()} คน
+              </p>
             </div>
-            <div className="text-2xl font-bold text-foreground">
-              {rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
+
+            <div className="p-4.5 sm:p-5 rounded-2xl border border-border bg-card shadow-xs space-y-1.5">
+              <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
+                <span>มัธยมศึกษาปีที่ 4</span>
+                <span className="px-2 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold text-[10px]">
+                  ม.4
+                </span>
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold text-foreground">
+                {m4Rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                นร. {m4Rooms.reduce((acc, r) => acc + (r.studentCount || 0), 0)} คน
+              </p>
             </div>
-            <p className="text-[11px] text-muted-foreground">
-              นักเรียนทั้งหมด {totalStudents.toLocaleString()} คน
-            </p>
+
+            <div className="p-4.5 sm:p-5 rounded-2xl border border-border bg-card shadow-xs space-y-1.5">
+              <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
+                <span>มัธยมศึกษาปีที่ 5</span>
+                <span className="px-2 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">
+                  ม.5
+                </span>
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold text-foreground">
+                {m5Rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                นร. {m5Rooms.reduce((acc, r) => acc + (r.studentCount || 0), 0)} คน
+              </p>
+            </div>
+
+            <div className="p-4.5 sm:p-5 rounded-2xl border border-border bg-card shadow-xs space-y-1.5">
+              <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
+                <span>มัธยมศึกษาปีที่ 6</span>
+                <span className="px-2 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 font-bold text-[10px]">
+                  ม.6
+                </span>
+              </div>
+              <div className="text-2xl sm:text-3xl font-bold text-foreground">
+                {m6Rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                นร. {m6Rooms.reduce((acc, r) => acc + (r.studentCount || 0), 0)} คน
+              </p>
+            </div>
           </div>
 
-          <div className="p-4 rounded-2xl border border-border bg-card shadow-2xs space-y-1">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-              <span>มัธยมศึกษาปีที่ 4</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-blue-500/10 text-blue-600 dark:text-blue-400 font-bold text-[10px]">
-                ม.4
-              </span>
+          {/* Filters Bar */}
+          <div className="bg-card border border-border p-4 sm:p-4.5 rounded-2xl shadow-xs flex flex-col md:flex-row md:items-center justify-between gap-3.5">
+            <div className="flex items-center gap-1.5 w-full md:w-auto flex-wrap">
+              <span className="text-xs text-muted-foreground font-medium whitespace-nowrap mr-1">ระดับชั้น:</span>
+              {[
+                { id: 'ALL', label: `ทั้งหมด (${rooms.length})` },
+                { id: '4', label: `ม.4 (${m4Rooms.length})` },
+                { id: '5', label: `ม.5 (${m5Rooms.length})` },
+                { id: '6', label: `ม.6 (${m6Rooms.length})` }
+              ].map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => {
+                    setSelectedGrade(tab.id)
+                    setCurrentPage(1)
+                  }}
+                  className={`px-3.5 py-2 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
+                    selectedGrade === tab.id
+                      ? 'bg-brand-500 text-white shadow-xs'
+                      : 'bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
             </div>
-            <div className="text-2xl font-bold text-foreground">
-              {m4Rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              นร. {m4Rooms.reduce((acc, r) => acc + (r.studentCount || 0), 0)} คน
-            </p>
-          </div>
 
-          <div className="p-4 rounded-2xl border border-border bg-card shadow-2xs space-y-1">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-              <span>มัธยมศึกษาปีที่ 5</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-emerald-500/10 text-emerald-600 dark:text-emerald-400 font-bold text-[10px]">
-                ม.5
-              </span>
-            </div>
-            <div className="text-2xl font-bold text-foreground">
-              {m5Rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              นร. {m5Rooms.reduce((acc, r) => acc + (r.studentCount || 0), 0)} คน
-            </p>
-          </div>
-
-          <div className="p-4 rounded-2xl border border-border bg-card shadow-2xs space-y-1">
-            <div className="flex items-center justify-between text-muted-foreground text-xs font-medium">
-              <span>มัธยมศึกษาปีที่ 6</span>
-              <span className="px-1.5 py-0.5 rounded-md bg-purple-500/10 text-purple-600 dark:text-purple-400 font-bold text-[10px]">
-                ม.6
-              </span>
-            </div>
-            <div className="text-2xl font-bold text-foreground">
-              {m6Rooms.length} <span className="text-xs font-normal text-muted-foreground">ห้อง</span>
-            </div>
-            <p className="text-[11px] text-muted-foreground">
-              นร. {m6Rooms.reduce((acc, r) => acc + (r.studentCount || 0), 0)} คน
-            </p>
-          </div>
-        </div>
-
-        {/* Filters Bar */}
-        <div className="bg-card border border-border p-3.5 rounded-2xl shadow-2xs flex flex-col sm:flex-row items-center justify-between gap-3">
-          <div className="flex items-center gap-1.5 w-full sm:w-auto">
-            <span className="text-xs text-muted-foreground font-medium whitespace-nowrap mr-1">ระดับชั้น:</span>
-            {[
-              { id: 'ALL', label: `ทั้งหมด (${rooms.length})` },
-              { id: '4', label: `ม.4 (${m4Rooms.length})` },
-              { id: '5', label: `ม.5 (${m5Rooms.length})` },
-              { id: '6', label: `ม.6 (${m6Rooms.length})` }
-            ].map((tab) => (
-              <button
-                key={tab.id}
-                type="button"
-                onClick={() => {
-                  setSelectedGrade(tab.id)
+            <div className="relative w-full md:w-72">
+              <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
+              <input
+                type="text"
+                placeholder="ค้นหาห้องเรียน เช่น 4.1 หรือ 16..."
+                value={searchQuery}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value)
                   setCurrentPage(1)
                 }}
-                className={`px-3 py-1.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                  selectedGrade === tab.id
-                    ? 'bg-brand-500 text-white shadow-2xs'
-                    : 'bg-muted/40 hover:bg-muted text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                {tab.label}
-              </button>
-            ))}
+                className="w-full pl-9 pr-3.5 py-2 text-xs rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+              />
+            </div>
           </div>
 
-          <div className="relative w-full sm:w-64">
-            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
-            <input
-              type="text"
-              placeholder="ค้นหาห้องเรียน เช่น 4.1 หรือ 16..."
-              value={searchQuery}
-              onChange={(e) => {
-                setSearchQuery(e.target.value)
-                setCurrentPage(1)
-              }}
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-            />
-          </div>
-        </div>
-
-        {/* Room Table */}
-        <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-2xs">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-muted/40 text-muted-foreground border-b border-border uppercase font-semibold">
-                <tr>
-                  <th className="px-4 py-3">รหัสห้องเรียน</th>
-                  <th className="px-4 py-3">ระดับชั้น</th>
-                  <th className="px-4 py-3">เลขที่ห้อง</th>
-                  <th className="px-4 py-3">นักเรียนในห้อง (Active)</th>
-                  <th className="px-4 py-3">ครูที่ปรึกษา</th>
-                  <th className="px-4 py-3 text-right">การจัดการ</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-border">
-                {isLoading ? (
+          {/* Room Table */}
+          <div className="bg-card border border-border rounded-2xl overflow-hidden shadow-xs">
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-xs">
+                <thead className="bg-muted/40 text-muted-foreground border-b border-border uppercase font-semibold">
                   <tr>
-                    <td colSpan={6} className="text-center py-10 text-muted-foreground">
-                      กำลังโหลดข้อมูลห้องเรียน...
-                    </td>
+                    <th className="px-5 py-3.5">รหัสห้องเรียน</th>
+                    <th className="px-5 py-3.5">ระดับชั้น</th>
+                    <th className="px-5 py-3.5">เลขที่ห้อง</th>
+                    <th className="px-5 py-3.5">นักเรียนในห้อง (Active)</th>
+                    <th className="px-5 py-3.5">ครูที่ปรึกษา</th>
+                    <th className="px-5 py-3.5 text-right">การจัดการ</th>
                   </tr>
-                ) : paginatedRooms.length === 0 ? (
-                  <tr>
-                    <td colSpan={6} className="text-center py-10 text-muted-foreground">
-                      ไม่พบห้องเรียนที่ค้นหา
-                    </td>
-                  </tr>
-                ) : (
-                  paginatedRooms.map((room) => {
-                    const hasStudents = room.studentCount > 0
-                    return (
-                      <tr key={room.id} className="hover:bg-muted/30 transition-colors">
-                        <td className="px-4 py-3 font-bold font-mono">
-                          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-brand-500/10 text-brand-700 dark:text-brand-300 border border-brand-500/20 text-xs">
-                            <DoorOpen className="w-3.5 h-3.5" />
-                            ม.{room.id}
-                          </span>
-                        </td>
-                        <td className="px-4 py-3 text-foreground font-medium">
-                          มัธยมศึกษาปีที่ {room.gradeLevel}
-                        </td>
-                        <td className="px-4 py-3 text-muted-foreground">
-                          ห้อง {room.roomNumber}
-                        </td>
-                        <td className="px-4 py-3">
-                          <Link
-                            href={`/admin/students?room_id=${room.id}`}
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-background border border-border hover:border-brand-500/40 text-foreground font-medium transition-all group"
-                          >
-                            <Users className="w-3.5 h-3.5 text-muted-foreground group-hover:text-brand-500" />
-                            <span>{room.studentCount} คน</span>
-                            <ArrowRight className="w-3 h-3 text-muted-foreground group-hover:text-brand-500 group-hover:translate-x-0.5 transition-all" />
-                          </Link>
-                        </td>
-                        <td className="px-4 py-3">
-                          <Link
-                            href="/admin/advisors"
-                            className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-background border border-border hover:border-brand-500/40 text-foreground font-medium transition-all group"
-                          >
-                            <UserCheck className="w-3.5 h-3.5 text-muted-foreground group-hover:text-brand-500" />
-                            <span>{room.advisorCount} ท่าน</span>
-                            <ArrowRight className="w-3 h-3 text-muted-foreground group-hover:text-brand-500 group-hover:translate-x-0.5 transition-all" />
-                          </Link>
-                        </td>
-                        <td className="px-4 py-3 text-right">
-                          <button
-                            type="button"
-                            disabled={hasStudents}
-                            onClick={() => setDeletingRoom(room)}
-                            title={hasStudents ? 'มีนักเรียนสังกัดอยู่ ไม่สามารถลบได้' : 'ลบห้องเรียนนี้'}
-                            className={`p-1.5 rounded-lg border transition-all ${
-                              hasStudents
-                                ? 'opacity-40 border-border text-muted-foreground cursor-not-allowed'
-                                : 'border-destructive/30 text-destructive hover:bg-destructive/10 cursor-pointer'
-                            }`}
-                          >
-                            <Trash2 className="w-4 h-4" />
-                          </button>
-                        </td>
-                      </tr>
-                    )
-                  })
-                )}
-              </tbody>
-            </table>
+                </thead>
+                <tbody className="divide-y divide-border">
+                  {isLoading ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-12 text-muted-foreground">
+                        กำลังโหลดข้อมูลห้องเรียน...
+                      </td>
+                    </tr>
+                  ) : paginatedRooms.length === 0 ? (
+                    <tr>
+                      <td colSpan={6} className="text-center py-12 text-muted-foreground">
+                        ไม่พบห้องเรียนที่ค้นหา
+                      </td>
+                    </tr>
+                  ) : (
+                    paginatedRooms.map((room) => {
+                      const hasStudents = room.studentCount > 0
+                      return (
+                        <tr key={room.id} className="hover:bg-muted/30 transition-colors">
+                          <td className="px-5 py-4 font-bold font-mono">
+                            <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-500/10 text-brand-700 dark:text-brand-300 border border-brand-500/20 text-xs">
+                              <DoorOpen className="w-3.5 h-3.5" />
+                              ม.{room.id}
+                            </span>
+                          </td>
+                          <td className="px-5 py-4 text-foreground font-medium">
+                            มัธยมศึกษาปีที่ {room.gradeLevel}
+                          </td>
+                          <td className="px-5 py-4 text-muted-foreground">
+                            ห้อง {room.roomNumber}
+                          </td>
+                          <td className="px-5 py-4">
+                            <Link
+                              href={`/admin/students?room_id=${room.id}`}
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-background border border-border hover:border-brand-500/40 text-foreground font-medium transition-all group shadow-2xs"
+                            >
+                              <Users className="w-3.5 h-3.5 text-muted-foreground group-hover:text-brand-500" />
+                              <span>{room.studentCount} คน</span>
+                              <ArrowRight className="w-3 h-3 text-muted-foreground group-hover:text-brand-500 group-hover:translate-x-0.5 transition-all" />
+                            </Link>
+                          </td>
+                          <td className="px-5 py-4">
+                            <Link
+                              href="/admin/advisors"
+                              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-background border border-border hover:border-brand-500/40 text-foreground font-medium transition-all group shadow-2xs"
+                            >
+                              <UserCheck className="w-3.5 h-3.5 text-muted-foreground group-hover:text-brand-500" />
+                              <span>{room.advisorCount} ท่าน</span>
+                              <ArrowRight className="w-3 h-3 text-muted-foreground group-hover:text-brand-500 group-hover:translate-x-0.5 transition-all" />
+                            </Link>
+                          </td>
+                          <td className="px-5 py-4 text-right">
+                            {isSuperAdmin ? (
+                              <button
+                                type="button"
+                                disabled={hasStudents}
+                                onClick={() => setDeletingRoom(room)}
+                                title={hasStudents ? 'มีนักเรียนสังกัดอยู่ ไม่สามารถลบได้' : 'ลบห้องเรียนนี้'}
+                                className={`p-2 rounded-xl border transition-all ${
+                                  hasStudents
+                                    ? 'opacity-40 border-border text-muted-foreground cursor-not-allowed'
+                                    : 'border-destructive/30 text-destructive hover:bg-destructive/10 cursor-pointer shadow-2xs'
+                                }`}
+                              >
+                                <Trash2 className="w-4 h-4" />
+                              </button>
+                            ) : (
+                              <span className="text-[11px] text-muted-foreground">เฉพาะ Super Admin</span>
+                            )}
+                          </td>
+                        </tr>
+                      )
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Pagination */}
+            <div className="p-4 sm:p-4.5 border-t border-border bg-card/60">
+              <Pagination
+                currentPage={currentPage}
+                totalPages={Math.ceil(filteredRooms.length / pageSize) || 1}
+                onPageChange={setCurrentPage}
+                pageSize={pageSize}
+                onPageSizeChange={(newSize) => {
+                  setPageSize(newSize)
+                  setCurrentPage(1)
+                }}
+                totalItems={filteredRooms.length}
+                pageSizeOptions={[16, 32, 48, 64]}
+              />
+            </div>
           </div>
 
-          {/* Pagination */}
-          <div className="p-3 border-t border-border">
-            <Pagination
-              currentPage={currentPage}
-              totalPages={Math.ceil(filteredRooms.length / pageSize) || 1}
-              onPageChange={setCurrentPage}
-              pageSize={pageSize}
-              onPageSizeChange={(newSize) => {
-                setPageSize(newSize)
-                setCurrentPage(1)
-              }}
-              totalItems={filteredRooms.length}
-              pageSizeOptions={[15, 30, 45, 60]}
-            />
+          {/* Helpful SOP Notice */}
+          <div className="p-5 sm:p-6 rounded-2xl bg-muted/30 border border-border/80 text-xs text-muted-foreground space-y-2.5">
+            <div className="flex items-center gap-2 text-foreground font-semibold">
+              <AlertCircle className="w-4 h-4 text-brand-500 shrink-0" />
+              <span>คำแนะนำการเปิดหรือลดห้องเรียน (Standard Operating Procedure)</span>
+            </div>
+            <p className="leading-relaxed">
+              • <strong>กรณีเปิดห้องเรียนเพิ่ม:</strong> กดปุ่ม &quot;เปิดห้องเรียนใหม่&quot; ด้านบน หรืออัปโหลดไฟล์ Excel บัญชีนักเรียนที่มีเลขห้องใหม่ในหน้า <Link href="/admin/students" className="text-brand-600 underline">บัญชีนักเรียน</Link> ซึ่งระบบจะสร้างห้องให้อัตโนมัติทันที
+            </p>
+            <p className="leading-relaxed">
+              • <strong>กรณีลด/ยุบห้องเรียน:</strong> เพื่อความปลอดภัยของฐานข้อมูล ระบบจะ<strong>บล็อกไม่อนุญาตให้ลบห้อง</strong>หากยังมีนักเรียนค้างอยู่ในห้องนั้น ให้เข้าไปย้ายนักเรียนหรือปรับสถานะนักเรียนก่อนเสมอ
+            </p>
           </div>
-        </div>
-
-        {/* Helpful SOP Notice */}
-        <div className="p-4 rounded-2xl bg-muted/40 border border-border text-xs text-muted-foreground space-y-2">
-          <div className="flex items-center gap-2 text-foreground font-semibold">
-            <AlertCircle className="w-4 h-4 text-brand-500 shrink-0" />
-            <span>คำแนะนำการเปิดหรือลดห้องเรียน (Standard Operating Procedure)</span>
-          </div>
-          <p className="leading-relaxed">
-            • <strong>กรณีเปิดห้องเรียนเพิ่ม:</strong> กดปุ่ม &quot;เปิดห้องเรียนใหม่&quot; ด้านบน หรืออัปโหลดไฟล์ Excel บัญชีนักเรียนที่มีเลขห้องใหม่ในหน้า <Link href="/admin/students" className="text-brand-600 underline">บัญชีนักเรียน</Link> ซึ่งระบบจะสร้างห้องให้อัตโนมัติทันที
-          </p>
-          <p className="leading-relaxed">
-            • <strong>กรณีลด/ยุบห้องเรียน:</strong> เพื่อความปลอดภัยของฐานข้อมูล ระบบจะ<strong>บล็อกไม่อนุญาตให้ลบห้อง</strong>หากยังมีนักเรียนค้างอยู่ในห้องนั้น ให้เข้าไปย้ายนักเรียนหรือปรับสถานะนักเรียนก่อนเสมอ
-          </p>
         </div>
 
         {/* Modal: Add Room */}
@@ -419,7 +441,7 @@ export default function RoomsManagementPage() {
                   </div>
                   <div>
                     <h3 className="font-bold text-base text-foreground">เปิดห้องเรียนใหม่</h3>
-                    <p className="text-xs text-muted-foreground">เพิ่มโครงสร้างห้องเรียนเข้าสู่ระบบฐานข้อมูล NewTEA</p>
+                    <p className="text-xs text-muted-foreground">เพิ่มโครงสร้างห้องเรียนเข้าสู่ระบบฐานข้อมูล {shortSystemName}</p>
                   </div>
                 </div>
                 <button

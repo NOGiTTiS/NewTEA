@@ -99,33 +99,37 @@ func GraduateM6Students(c *fiber.Ctx) error {
 		req = GraduateM6Request{}
 	}
 
-	var studentsToGraduate []models.Student
-	query := database.DB.Model(&models.Student{}).Where("room_id LIKE '6.%' AND status = 'ACTIVE'")
-	if len(req.RoomIDs) > 0 {
-		query = query.Where("room_id IN (?)", req.RoomIDs)
-	}
-
-	if err := query.Find(&studentsToGraduate).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch M.6 students: " + err.Error()})
-	}
-
-	if len(studentsToGraduate) == 0 {
-		return c.Status(400).JSON(fiber.Map{"error": "ไม่พบนักเรียน ม.6 ที่มีสถานะปกติ (ACTIVE) ที่ต้องจบการศึกษา"})
-	}
-
 	reason := strings.TrimSpace(req.Reason)
 	if reason == "" {
 		reason = "จบการศึกษาตามหลักสูตรแกนกลางการศึกษาขั้นพื้นฐาน"
 	}
 
-	// Run in transaction
+	var graduatedCount int
+	// Run inside advisory-locked transaction to prevent concurrent duplicate graduations
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('newtea_rollover'))").Error; err != nil {
+			return err
+		}
+
+		var studentsToGraduate []models.Student
+		query := tx.Model(&models.Student{}).Where("room_id LIKE '6.%' AND status = 'ACTIVE'")
+		if len(req.RoomIDs) > 0 {
+			query = query.Where("room_id IN (?)", req.RoomIDs)
+		}
+		if err := query.Find(&studentsToGraduate).Error; err != nil {
+			return err
+		}
+		if len(studentsToGraduate) == 0 {
+			return fiber.NewError(400, "ไม่พบนักเรียน ม.6 ที่มีสถานะปกติ (ACTIVE) ที่ต้องจบการศึกษา")
+		}
+
 		now := time.Now()
-		var studentCodes []string
+		studentCodes := make([]string, 0, len(studentsToGraduate))
+		auditLogs := make([]models.StudentAuditLog, 0, len(studentsToGraduate))
 
 		for _, s := range studentsToGraduate {
 			studentCodes = append(studentCodes, s.StudentCode)
-			auditLog := models.StudentAuditLog{
+			auditLogs = append(auditLogs, models.StudentAuditLog{
 				ID:        uuid.New(),
 				StudentID: s.StudentCode,
 				Action:    "GRADUATION",
@@ -133,29 +137,31 @@ func GraduateM6Students(c *fiber.Ctx) error {
 				NewValue:  fmt.Sprintf("จบการศึกษา (GRADUATED) - %s", reason),
 				ChangedBy: changedBy,
 				ChangedAt: now,
-			}
-			if err := tx.Create(&auditLog).Error; err != nil {
-				return err
-			}
+			})
 		}
 
-		// Bulk update status to GRADUATED
+		if err := tx.CreateInBatches(&auditLogs, 200).Error; err != nil {
+			return err
+		}
 		if err := tx.Model(&models.Student{}).
 			Where("student_code IN (?)", studentCodes).
 			Update("status", "GRADUATED").Error; err != nil {
 			return err
 		}
-
+		graduatedCount = len(studentsToGraduate)
 		return nil
 	})
 
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "บันทึกการจบการศึกษาไม่สำเร็จ: " + err.Error()})
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "บันทึกการจบการศึกษาไม่สำเร็จ", err)
 	}
 
 	return c.JSON(fiber.Map{
-		"message":        fmt.Sprintf("อนุมัติจบการศึกษานักเรียน ม.6 เรียบร้อยแล้ว จำนวน %d คน", len(studentsToGraduate)),
-		"graduatedCount": len(studentsToGraduate),
+		"message":        fmt.Sprintf("อนุมัติจบการศึกษานักเรียน ม.6 เรียบร้อยแล้ว จำนวน %d คน", graduatedCount),
+		"graduatedCount": graduatedCount,
 	})
 }
 
@@ -173,48 +179,51 @@ func PromoteStudents(c *fiber.Ctx) error {
 		changedBy = fmt.Sprintf("%s (%s)", user.Name, user.Email)
 	}
 
-	// 1. Safety check: make sure no active M.6 students remain in room 6.x
-	var activeM6Count int64
-	database.DB.Model(&models.Student{}).
-		Where("room_id LIKE '6.%' AND status = 'ACTIVE'").
-		Count(&activeM6Count)
-
-	if activeM6Count > 0 {
-		return c.Status(400).JSON(fiber.Map{
-			"error": fmt.Sprintf("ไม่สามารถเลื่อนชั้นได้เนื่องจากยังมีนักเรียน ม.6 จำนวน %d คน ค้างอยู่ในห้องเรียน กรุณาอนุมัติจบการศึกษา ม.6 ก่อน", activeM6Count),
-		})
-	}
-
-	// 2. Fetch active M.5 students
-	var m5Students []models.Student
-	if err := database.DB.Where("room_id LIKE '5.%' AND status = 'ACTIVE'").Find(&m5Students).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch M.5 students: " + err.Error()})
-	}
-
-	// 3. Fetch active M.4 students
-	var m4Students []models.Student
-	if err := database.DB.Where("room_id LIKE '4.%' AND status = 'ACTIVE'").Find(&m4Students).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch M.4 students: " + err.Error()})
-	}
-
-	if len(m5Students) == 0 && len(m4Students) == 0 {
-		return c.Status(400).JSON(fiber.Map{"error": "ไม่พบนักเรียน ม.4 หรือ ม.5 ที่มีสถานะปกติ (ACTIVE) สำหรับเลื่อนชั้น"})
-	}
-
-	// 4. Execute atomic transaction
+	// Execute atomic transaction (safety check + fetch + batch audit logs + promote)
 	promotedM5Count := 0
 	promotedM4Count := 0
 
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
-		now := time.Now()
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('newtea_rollover'))").Error; err != nil {
+			return err
+		}
 
-		// Phase 1: Promote M.5 -> M.6
+		// 1. Safety check inside transaction: ensure no active M.6 students remain
+		var activeM6Count int64
+		if err := tx.Model(&models.Student{}).
+			Where("room_id LIKE '6.%' AND status = 'ACTIVE'").
+			Count(&activeM6Count).Error; err != nil {
+			return err
+		}
+		if activeM6Count > 0 {
+			return fiber.NewError(400, fmt.Sprintf("ไม่สามารถเลื่อนชั้นได้เนื่องจากยังมีนักเรียน ม.6 จำนวน %d คน ค้างอยู่ในห้องเรียน กรุณาอนุมัติจบการศึกษา ม.6 ก่อน", activeM6Count))
+		}
+
+		// 2. Fetch active M.5 and M.4 students inside transaction
+		var m5Students []models.Student
+		if err := tx.Where("room_id LIKE '5.%' AND status = 'ACTIVE'").Find(&m5Students).Error; err != nil {
+			return err
+		}
+		var m4Students []models.Student
+		if err := tx.Where("room_id LIKE '4.%' AND status = 'ACTIVE'").Find(&m4Students).Error; err != nil {
+			return err
+		}
+		if len(m5Students) == 0 && len(m4Students) == 0 {
+			return fiber.NewError(400, "ไม่พบนักเรียน ม.4 หรือ ม.5 ที่มีสถานะปกติ (ACTIVE) สำหรับเลื่อนชั้น")
+		}
+
+		now := time.Now()
+		auditLogs := make([]models.StudentAuditLog, 0, len(m5Students)+len(m4Students))
+		targetRooms := make(map[string]models.Room)
+
 		for _, s := range m5Students {
-			// Room "5.1" -> "6.1", "5.15" -> "6.15"
 			roomParts := strings.Split(s.RoomID, ".")
 			if len(roomParts) == 2 && roomParts[0] == "5" {
 				newRoomID := "6." + roomParts[1]
-				auditLog := models.StudentAuditLog{
+				var rNum int
+				fmt.Sscanf(roomParts[1], "%d", &rNum)
+				targetRooms[newRoomID] = models.Room{ID: newRoomID, GradeLevel: 6, RoomNumber: rNum}
+				auditLogs = append(auditLogs, models.StudentAuditLog{
 					ID:        uuid.New(),
 					StudentID: s.StudentCode,
 					Action:    "PROMOTION",
@@ -222,27 +231,19 @@ func PromoteStudents(c *fiber.Ctx) error {
 					NewValue:  fmt.Sprintf("%s (เลื่อนชั้นปีการศึกษา)", newRoomID),
 					ChangedBy: changedBy,
 					ChangedAt: now,
-				}
-				if err := tx.Create(&auditLog).Error; err != nil {
-					return err
-				}
-
-				if err := tx.Model(&models.Student{}).
-					Where("student_code = ?", s.StudentCode).
-					Update("room_id", newRoomID).Error; err != nil {
-					return err
-				}
+				})
 				promotedM5Count++
 			}
 		}
 
-		// Phase 2: Promote M.4 -> M.5
 		for _, s := range m4Students {
-			// Room "4.1" -> "5.1", "4.15" -> "5.15"
 			roomParts := strings.Split(s.RoomID, ".")
 			if len(roomParts) == 2 && roomParts[0] == "4" {
 				newRoomID := "5." + roomParts[1]
-				auditLog := models.StudentAuditLog{
+				var rNum int
+				fmt.Sscanf(roomParts[1], "%d", &rNum)
+				targetRooms[newRoomID] = models.Room{ID: newRoomID, GradeLevel: 5, RoomNumber: rNum}
+				auditLogs = append(auditLogs, models.StudentAuditLog{
 					ID:        uuid.New(),
 					StudentID: s.StudentCode,
 					Action:    "PROMOTION",
@@ -250,17 +251,33 @@ func PromoteStudents(c *fiber.Ctx) error {
 					NewValue:  fmt.Sprintf("%s (เลื่อนชั้นปีการศึกษา)", newRoomID),
 					ChangedBy: changedBy,
 					ChangedAt: now,
-				}
-				if err := tx.Create(&auditLog).Error; err != nil {
-					return err
-				}
-
-				if err := tx.Model(&models.Student{}).
-					Where("student_code = ?", s.StudentCode).
-					Update("room_id", newRoomID).Error; err != nil {
-					return err
-				}
+				})
 				promotedM4Count++
+			}
+		}
+
+		// Ensure all target rooms exist so FK constraint never fails
+		for _, rm := range targetRooms {
+			if err := tx.FirstOrCreate(&rm, models.Room{ID: rm.ID}).Error; err != nil {
+				return err
+			}
+		}
+
+		// Set-based SQL updates (M.5 -> M.6 first, then M.4 -> M.5)
+		if promotedM5Count > 0 {
+			if err := tx.Exec("UPDATE students SET room_id = '6.' || SPLIT_PART(room_id, '.', 2), updated_at = ? WHERE room_id LIKE '5.%' AND status = 'ACTIVE'", now).Error; err != nil {
+				return err
+			}
+		}
+		if promotedM4Count > 0 {
+			if err := tx.Exec("UPDATE students SET room_id = '5.' || SPLIT_PART(room_id, '.', 2), updated_at = ? WHERE room_id LIKE '4.%' AND status = 'ACTIVE'", now).Error; err != nil {
+				return err
+			}
+		}
+
+		if len(auditLogs) > 0 {
+			if err := tx.CreateInBatches(&auditLogs, 200).Error; err != nil {
+				return err
 			}
 		}
 
@@ -268,7 +285,10 @@ func PromoteStudents(c *fiber.Ctx) error {
 	})
 
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "เลื่อนชั้นปีการศึกษาไม่สำเร็จ: " + err.Error()})
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "เลื่อนชั้นปีการศึกษาไม่สำเร็จ", err)
 	}
 
 	return c.JSON(fiber.Map{

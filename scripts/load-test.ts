@@ -5,7 +5,12 @@
 import { Pool } from 'pg'
 
 const BASE_URL = process.env.API_URL || 'http://localhost:8080'
-const DB_URL = process.env.DATABASE_URL || 'postgres://tea_user:tea_password@localhost:5432/tunorth-tea_db?sslmode=disable'
+const DB_URL = process.env.DATABASE_URL
+
+if (!DB_URL) {
+  console.error('❌ Missing DATABASE_URL environment variable')
+  process.exit(1)
+}
 
 const CONCURRENT_USERS = 150
 const REQUESTS_PER_USER = 10
@@ -74,45 +79,65 @@ const main = async () => {
   const pool = new Pool({ connectionString: DB_URL })
   const testToken = `loadtest-token-${Date.now()}`
   let testUserId = ''
+  let cleanedUp = false
+
+  const cleanup = async () => {
+    if (cleanedUp) return
+    cleanedUp = true
+    try {
+      await pool.query('DELETE FROM session WHERE token = $1', [testToken])
+    } catch {
+      // Ignore cleanup error
+    }
+    try {
+      await pool.end()
+    } catch {
+      // Ignore pool close error
+    }
+  }
+
+  const sigintHandler = () => {
+    void cleanup().finally(() => process.exit(130))
+  }
+  process.once('SIGINT', sigintHandler)
+
+  let allResults: RequestResult[] = []
+  let totalDurationSeconds = 0
 
   try {
-    const userRes = await pool.query('SELECT id FROM "user" WHERE role = \'TEACHER\' OR role = \'ADMIN\' LIMIT 1')
-    if (userRes.rows.length > 0) {
-      testUserId = userRes.rows[0].id
-    } else {
-      // Fallback first user
-      const anyUser = await pool.query('SELECT id FROM "user" LIMIT 1')
-      testUserId = anyUser.rows[0]?.id || 'admin'
+    try {
+      const userRes = await pool.query('SELECT id FROM "user" WHERE role = \'TEACHER\' OR role = \'ADMIN\' LIMIT 1')
+      if (userRes.rows.length > 0) {
+        testUserId = userRes.rows[0].id
+      } else {
+        const anyUser = await pool.query('SELECT id FROM "user" LIMIT 1')
+        testUserId = anyUser.rows[0]?.id || 'admin'
+      }
+
+      const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
+      await pool.query(
+        'INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES ($1, $2, $3, $4, NOW(), NOW()) ON CONFLICT (token) DO NOTHING',
+        [`sess-${testToken}`, testToken, testUserId, expiresAt]
+      )
+      console.log(`🔑 Authenticated Session Prepared for User: ${testUserId}`)
+    } catch (dbErr) {
+      console.warn('⚠️ Could not inject test session into DB, testing with fallback token:', dbErr)
     }
 
-    const expiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000)
-    await pool.query(
-      'INSERT INTO session (id, token, user_id, expires_at, created_at, updated_at) VALUES ($1, $2, $3, $4, NOW(), NOW()) ON CONFLICT (token) DO NOTHING',
-      [`sess-${testToken}`, testToken, testUserId, expiresAt]
-    )
-    console.log(`🔑 Authenticated Session Prepared for User: ${testUserId}`)
-  } catch (dbErr) {
-    console.warn('⚠️ Could not inject test session into DB, testing with fallback token:', dbErr)
-  }
+    const overallStart = performance.now()
 
-  const overallStart = performance.now()
+    // Spawn 150 concurrent workers simultaneously
+    const workerPromises: Promise<RequestResult[]>[] = []
+    for (let u = 0; u < CONCURRENT_USERS; u++) {
+      workerPromises.push(runUserSession(u, testToken))
+    }
 
-  // Spawn 150 concurrent workers simultaneously
-  const workerPromises: Promise<RequestResult[]>[] = []
-  for (let u = 0; u < CONCURRENT_USERS; u++) {
-    workerPromises.push(runUserSession(u, testToken))
-  }
-
-  const allResultsNested = await Promise.all(workerPromises)
-  const allResults = allResultsNested.flat()
-  const totalDurationSeconds = (performance.now() - overallStart) / 1000
-
-  // Cleanup test session
-  try {
-    await pool.query('DELETE FROM session WHERE token = $1', [testToken])
-    await pool.end()
-  } catch {
-    // Ignore cleanup error
+    const allResultsNested = await Promise.all(workerPromises)
+    allResults = allResultsNested.flat()
+    totalDurationSeconds = (performance.now() - overallStart) / 1000
+  } finally {
+    process.removeListener('SIGINT', sigintHandler)
+    await cleanup()
   }
 
   // Analyze metrics
@@ -156,6 +181,9 @@ const main = async () => {
     console.log('🎉 PASS: NewTEA handles 150 concurrent teachers with outstanding performance!')
   } else {
     console.log(`ℹ️ Result: Success Rate ${((successfulRequests / allResults.length) * 100).toFixed(1)}% | Throughput: ${rps.toFixed(1)} RPS`)
+  }
+  if (failedRequests > 0) {
+    process.exit(1)
   }
 }
 

@@ -9,7 +9,7 @@
 ระบบ **Triam Evaluation and Assessment (NewTEA)** ได้รับการพัฒนาขึ้นเพื่อทดแทนกระบวนการเดิมที่ครูผู้สอนต้องทำสำเนา Google Sheets "TEA" แยกตามรายวิชา ซึ่งก่อให้เกิดความกระจัดกระจายของข้อมูล ภาระงานซ้ำซ้อน และความยากลำบากในการตรวจสอบผลการเรียนของฝ่ายวิชาการ
 
 NewTEA รวมศูนย์ข้อมูลนักเรียน รายวิชา คะแนนเก็บ และผลการประเมินทั้งโรงเรียนไว้ในระบบเดียว โดยถูกออกแบบให้รองรับโครงสร้างการจัดการเรียนการสอนจริงของโรงเรียนเตรียมอุดมศึกษาภาคเหนือ:
-- **45 ห้องเรียนปกติ:** ชั้น ม.4 – ม.6 รวม 45 ห้อง (ใช้รหัสสัญลักษณ์จุด เช่น `4.1` – `4.15`, `5.1` – `5.15`, `6.1` – `6.15`)
+- **48 ห้องเรียนปกติ:** ชั้น ม.4 – ม.6 รวม 48 ห้อง (ใช้รหัสสัญลักษณ์จุด เช่น `4.1` – `4.16`, `5.1` – `5.16`, `6.1` – `6.16`)
 - **กลุ่มภาษาที่ 3 ข้ามห้องเรียน:** ฝรั่งเศส, เยอรมัน, ญี่ปุ่น, เกาหลี, จีน
 - **กลุ่มวิชาเลือกเฉพาะห้อง:** เช่น ม.4.13, ม.4.14 (ทัศนศิลป์, ดนตรีไทย, ดนตรีสากล, นาฏศิลป์, ฟุตบอล, วอลเลย์บอล, แบดมินตัน)
 - **การเรียนการสอนแบบครูร่วมสอน (Co-teaching):** แบ่งความรับผิดชอบรายห้องชัดเจน (Strict Room Isolation) ป้องกันการกรอกคะแนนทับซ้อน
@@ -58,7 +58,7 @@ NewTEA รวมศูนย์ข้อมูลนักเรียน รา
 
 ### 🔐 7. Better Auth & RBAC
 - รองรับ Google Workspace SSO (`@tn.ac.th`) และ Email/Password
-- ระบบควบคุมสิทธิ์ 5 บทบาท: `ADMIN`, `TEACHER`, `DEPT_HEAD`, `ACADEMIC`, `ADVISOR`
+- ระบบควบคุมสิทธิ์ 6 บทบาท: `SUPER_ADMIN`, `ADMIN`, `ACADEMIC`, `DEPT_HEAD`, `TEACHER`, `ADVISOR`
 
 ---
 
@@ -78,7 +78,7 @@ NewTEA รวมศูนย์ข้อมูลนักเรียน รา
 │                                                        │
 │  ┌─────────────────────────┐  ┌─────────────────────┐  │
 │  │ Frontend: tea-frontend  │  │ Backend: tea-backend│  │
-│  │ (Next.js 16 + React 19) │◄─┤ (Go 1.26 + Fiber)   │  │
+│  │ (Next.js 16 + React 19) │◄─┤ (Go 1.25 + Fiber)   │  │
 │  │ Port: 3000 (Bun engine) │  │ Port: 8080 (Air)    │  │
 │  └─────────────────────────┘  └──────────┬──────────┘  │
 │                                          │ (GORM)      │
@@ -97,7 +97,7 @@ NewTEA รวมศูนย์ข้อมูลนักเรียน รา
 | **Package Manager** | **Bun 1.3.9** | รวดเร็วและเสถียร (บล็อก npm/npx) |
 | **UI Design System** | **Tailwind CSS v4 + Shadcn UI** | Lucide Icons, Sonner Toast, Prompt Font |
 | **State & Table Grid** | **Zustand + TanStack Table v8** | Virtualized Grid, Keyboard Navigation, Auto-save |
-| **Backend API** | **Go 1.26 + Fiber v2** | High-performance Go REST API, Air Live Reload |
+| **Backend API** | **Go 1.25 + Fiber v2** | High-performance Go REST API, Air Live Reload |
 | **Database & ORM** | **PostgreSQL 17 + GORM** | รันบน Docker Container `tea-db`, DB: `tunorth-tea_db` |
 | **Authentication** | **Better Auth** | Google SSO (`@tn.ac.th`) + Email/Password |
 | **Infrastructure** | **Docker + Ubuntu Server 24.04** | เซิร์ฟเวอร์ On-Premise โรงเรียนเตรียมอุดมศึกษาภาคเหนือ |
@@ -138,7 +138,7 @@ NewTEA/
     ├── cmd/api/main.go              # จุดเริ่มต้น API Server, CORS, Router
     ├── internal/
     │   ├── config/                  # โหลด Environment Variables
-    │   ├── database/                # เชื่อมต่อ PostgreSQL, Auto-migrate, Seed 45 ห้อง
+    │   ├── database/                # เชื่อมต่อ PostgreSQL, Auto-migrate, Seed 48 ห้อง
     │   ├── handlers/                # REST Handlers (users, students, courses, settings, etc.)
     │   ├── middleware/              # RBAC & Authentication Middleware
     │   ├── models/                  # GORM Models ครบทุก Entity
@@ -180,16 +180,16 @@ bun run dev
 *เปิดเบราว์เซอร์ที่: `http://localhost:3000`*
 
 ### 5. บัญชีผู้ดูแลระบบตั้งต้น (Initial Admin Account)
-เมื่อระบบเริ่มทำงานครั้งแรก จะมีบัญชี Admin มาตรฐาน:
+กำหนดรหัสผ่านผู้ดูแลระบบตั้งต้นผ่านตัวแปรสภาพแวดล้อม `INITIAL_ADMIN_PASSWORD` (ใน `apps/NewTEA/.env`) หรือตั้งค่าผ่าน Endpoint `POST /api/users/setup-first-admin` พร้อม `BOOTSTRAP_SETUP_TOKEN`:
 - **Email:** `admin@tn.ac.th`
-- **Password:** `Admin@2026`
+- **Password:** กำหนดใน `INITIAL_ADMIN_PASSWORD` (ไม่ใช้รหัสผ่านตายตัวในโค้ด)
 
 ---
 
 ## 🧪 การรันชุดทดสอบ (Running Tests)
 
 ```bash
-# ทดสอบโมดูลคำนวณและฟังก์ชันฝั่ง Frontend (79 Tests Pass 100%)
+# ทดสอบโมดูลคำนวณและฟังก์ชันฝั่ง Frontend (101 Tests Pass 100%)
 cd frontend
 bun test
 

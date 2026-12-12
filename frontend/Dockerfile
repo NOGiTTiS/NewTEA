@@ -1,5 +1,5 @@
 # Multi-stage Dockerfile for Triam Evaluation and Assessment (NewTEA) Frontend
-FROM oven/bun:1-alpine AS base
+FROM oven/bun:1.3.9-alpine AS base
 WORKDIR /app
 
 # 1. Install dependencies
@@ -27,10 +27,19 @@ ENV NEXT_TELEMETRY_DISABLED=1
 ENV PORT=3000
 ENV HOSTNAME="0.0.0.0"
 
-# Copy output files
-COPY --from=builder /app/public ./public
-COPY --from=builder /app/.next/standalone ./
-COPY --from=builder /app/.next/static ./.next/static
+ENV TZ=Asia/Bangkok
+
+RUN apk add --no-cache tzdata \
+    && cp /usr/share/zoneinfo/Asia/Bangkok /etc/localtime \
+    && echo "Asia/Bangkok" > /etc/timezone \
+    && adduser -D -H -u 1001 appuser
+
+# Copy output files owned by non-root user
+COPY --chown=1001:1001 --from=builder /app/public ./public
+COPY --chown=1001:1001 --from=builder /app/.next/standalone ./
+COPY --chown=1001:1001 --from=builder /app/.next/static ./.next/static
+
+USER appuser
 
 EXPOSE 3000
 

@@ -4,33 +4,33 @@ import * as React from 'react'
 import Link from 'next/link'
 import { useParams, useRouter } from 'next/navigation'
 import { fetchApi } from '@/lib/api'
+import { RoleGuard } from '@/components/role-guard'
 import { sortRooms } from '@/lib/utils'
+import { isActiveEnrollmentForReport } from '@/lib/academic-utils'
+import { useBrandingStore } from '@/lib/branding-store'
 import {
   calculateStandardGrade,
-  calculateWeightedTotalScore,
-  ScoreColumnDefinition
+  calculateWeightedTotalScore
 } from '@/lib/calculation-engine'
 import {
   ArrowLeft,
   Printer,
   FileText,
   Filter,
-  CheckSquare,
-  Square,
   Clock,
-  ExternalLink,
   ChevronDown,
-  Layers,
-  BookOpen
+  Upload
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { PdfPagesRenderer } from '@/components/pdf-pages-renderer'
-
-export interface CourseAttachmentItem {
-  url: string
-  type: 'pdf' | 'image'
-  name: string
-}
+import {
+  CourseAttachmentItem,
+  parseAttachmentFiles,
+  getAttachmentsForRoom,
+  getGeneralAttachments,
+  resolveCourseAttachmentUrl
+} from '@/lib/attachment-utils'
+import { CourseAttachmentModal } from '@/components/course-attachment-modal'
 
 interface TeacherAssignment {
   id?: string
@@ -63,6 +63,8 @@ interface CourseDetail {
   structureFilePath?: string
   structureFileType?: string
   structureFiles?: CourseAttachmentItem[] | string
+  attendanceFiles?: CourseAttachmentItem[] | string
+  sgsFiles?: CourseAttachmentItem[] | string
   targetGroupType: string
   targetRooms?: string
   targetSubgroup?: string
@@ -70,6 +72,7 @@ interface CourseDetail {
     id: string
     year: number
     semester: number
+    isActive?: boolean
   }
   teachers?: TeacherAssignment[]
 }
@@ -131,7 +134,9 @@ function parseSubscores(raw: unknown, defaultCount: number, defaultLevel: number
     try {
       const parsed = JSON.parse(raw)
       if (Array.isArray(parsed)) {
-        return parsed.map((x) => Number(x) || 0)
+        const mapped = parsed.slice(0, defaultCount).map((x) => Number(x) || 0)
+        while (mapped.length < defaultCount) mapped.push(defaultLevel)
+        return mapped
       }
     } catch {
       // fallback
@@ -140,40 +145,11 @@ function parseSubscores(raw: unknown, defaultCount: number, defaultLevel: number
   return Array.from({ length: defaultCount }, () => defaultLevel)
 }
 
-function parseAttachmentFiles(
-  raw: unknown,
-  legacyPath?: string,
-  legacyType?: string
-): CourseAttachmentItem[] {
-  if (Array.isArray(raw)) {
-    return raw as CourseAttachmentItem[]
-  }
-  if (typeof raw === 'string' && raw.trim().startsWith('[')) {
-    try {
-      const parsed = JSON.parse(raw)
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed as CourseAttachmentItem[]
-      }
-    } catch {
-      // fallback
-    }
-  }
-  if (legacyPath) {
-    return [
-      {
-        url: legacyPath,
-        type: (legacyType === 'pdf' ? 'pdf' : 'image') as 'pdf' | 'image',
-        name: legacyPath.split('/').pop() || 'ไฟล์แนบ'
-      }
-    ]
-  }
-  return []
-}
-
 export default function PP5ReportPage() {
   const params = useParams()
   const router = useRouter()
   const courseId = params?.id as string
+  const { shortSystemName, schoolName, schoolAddress, siteLogo, directorName, directorTitle } = useBrandingStore()
 
   const [course, setCourse] = React.useState<CourseDetail | null>(null)
   const [rooms, setRooms] = React.useState<string[]>([])
@@ -200,6 +176,27 @@ export default function PP5ReportPage() {
     )
   }, [course])
 
+  const attendanceAttachments = React.useMemo(() => {
+    if (!course) return []
+    return parseAttachmentFiles(course.attendanceFiles)
+  }, [course])
+
+  const sgsAttachments = React.useMemo(() => {
+    if (!course) return []
+    return parseAttachmentFiles(course.sgsFiles)
+  }, [course])
+
+  // Quick Attachment Modal State
+  const [isAttachmentModalOpen, setIsAttachmentModalOpen] = React.useState(false)
+  const [modalInitialTab, setModalInitialTab] = React.useState<'info' | 'structure' | 'attendance' | 'sgs'>('attendance')
+  const [modalInitialRoom, setModalInitialRoom] = React.useState<string>('ALL')
+
+  const openAttachmentModal = (tab: 'info' | 'structure' | 'attendance' | 'sgs' = 'attendance', room: string = 'ALL') => {
+    setModalInitialTab(tab)
+    setModalInitialRoom(room)
+    setIsAttachmentModalOpen(true)
+  }
+
   // Scope selection: 'ALL' (ทุกห้องเรียงตามหมวด 1-7) หรือเลือกห้องเดี่ยว
   const [selectedRoomScope, setSelectedRoomScope] = React.useState<string>('ALL')
 
@@ -214,83 +211,126 @@ export default function PP5ReportPage() {
     sgs: true
   })
   const [isSectionFilterOpen, setIsSectionFilterOpen] = React.useState(false)
+  const sectionDropdownRef = React.useRef<HTMLDivElement>(null)
+  const [pdfLoadingCount, setPdfLoadingCount] = React.useState(0)
 
-  // Load Gradebook and Advisors data
+  const handlePdfStatusChange = React.useCallback((loading: boolean) => {
+    setPdfLoadingCount((prev) => Math.max(0, prev + (loading ? 1 : -1)))
+  }, [])
+
   React.useEffect(() => {
-    async function loadData() {
-      if (!courseId) return
-      setIsLoading(true)
-      try {
-        const res = await fetchApi<{
-          course: CourseDetail
-          rooms: string[]
-          advisorsByRoom?: Record<string, string[]>
-          scoreColumns: ScoreColumn[]
-          students: GradebookStudent[]
-        }>(`/api/courses/${courseId}/gradebook`)
-
-        setCourse(res.course)
-        const sorted = sortRooms(res.rooms || [])
-        setRooms(sorted)
-        setAdvisorsByRoom(res.advisorsByRoom || {})
-        setScoreColumns(res.scoreColumns || [])
-
-        // If advisorsByRoom was empty, try fetching from /api/advisors as fallback
-        if (!res.advisorsByRoom || Object.keys(res.advisorsByRoom).length === 0) {
-          try {
-            const advRes = await fetchApi<{
-              advisorsByRoom?: Record<string, Array<{ name: string }>>
-            }>('/api/advisors')
-            if (advRes?.advisorsByRoom) {
-              const mapped: Record<string, string[]> = {}
-              Object.entries(advRes.advisorsByRoom).forEach(([rm, list]) => {
-                mapped[rm] = list.map((item) => item.name)
-              })
-              setAdvisorsByRoom(mapped)
-            }
-          } catch {
-            // ignore
-          }
-        }
-
-        // Parse subscores
-        const enriched = (res.students || []).map((s) => ({
-          ...s,
-          parsedDesirableSubscores: parseSubscores(
-            s.evaluation?.desirableSubscores,
-            8,
-            s.evaluation?.desirableGrade ?? 3
-          ),
-          parsedReadingSubscores: parseSubscores(
-            s.evaluation?.readingSubscores,
-            5,
-            s.evaluation?.readingGrade ?? 3
-          ),
-          parsedCompetencySubscores: parseSubscores(
-            s.evaluation?.competencySubscores,
-            5,
-            s.evaluation?.competencyGrade ?? 3
-          )
-        }))
-        setStudents(enriched)
-      } catch (err: unknown) {
-        const msg = err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลรายวิชาได้'
-        toast.error(msg)
-      } finally {
-        setIsLoading(false)
+    if (!isSectionFilterOpen) return
+    const handleClickOutside = (e: MouseEvent) => {
+      if (sectionDropdownRef.current && !sectionDropdownRef.current.contains(e.target as Node)) {
+        setIsSectionFilterOpen(false)
       }
     }
+    const handleEscape = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setIsSectionFilterOpen(false)
+    }
+    document.addEventListener('mousedown', handleClickOutside)
+    document.addEventListener('keydown', handleEscape)
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside)
+      document.removeEventListener('keydown', handleEscape)
+    }
+  }, [isSectionFilterOpen])
 
-    loadData()
+  // Load Gradebook and Advisors data
+  const loadData = React.useCallback(async () => {
+    if (!courseId) return
+    setIsLoading(true)
+    try {
+      const res = await fetchApi<{
+        course: CourseDetail
+        rooms: string[]
+        advisorsByRoom?: Record<string, string[]>
+        scoreColumns: ScoreColumn[]
+        students: GradebookStudent[]
+      }>(`/api/courses/${courseId}/gradebook`)
+
+      setCourse(res.course)
+      const sorted = sortRooms(res.rooms || [])
+      setRooms(sorted)
+      setAdvisorsByRoom(res.advisorsByRoom || {})
+      setScoreColumns(res.scoreColumns || [])
+
+      // If advisorsByRoom was empty, try fetching from /api/advisors as fallback
+      if (!res.advisorsByRoom || Object.keys(res.advisorsByRoom).length === 0) {
+        try {
+          const advRes = await fetchApi<{
+            advisorsByRoom?: Record<string, Array<{ name: string }>>
+          }>('/api/advisors')
+          if (advRes?.advisorsByRoom) {
+            const mapped: Record<string, string[]> = {}
+            Object.entries(advRes.advisorsByRoom).forEach(([rm, list]) => {
+              mapped[rm] = list.map((item) => item.name)
+            })
+            setAdvisorsByRoom(mapped)
+          }
+        } catch {
+          // ignore
+        }
+      }
+
+      // Parse subscores
+      const enriched = (res.students || []).map((s) => ({
+        ...s,
+        parsedDesirableSubscores: parseSubscores(
+          s.evaluation?.desirableSubscores,
+          8,
+          s.evaluation?.desirableGrade ?? 3
+        ),
+        parsedReadingSubscores: parseSubscores(
+          s.evaluation?.readingSubscores,
+          5,
+          s.evaluation?.readingGrade ?? 3
+        ),
+        parsedCompetencySubscores: parseSubscores(
+          s.evaluation?.competencySubscores,
+          5,
+          s.evaluation?.competencyGrade ?? 3
+        )
+      }))
+      setStudents(enriched)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลรายวิชาได้'
+      toast.error(msg)
+    } finally {
+      setIsLoading(false)
+    }
   }, [courseId])
+
+  React.useEffect(() => {
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadData()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [loadData])
+
+  const isActiveTerm = course?.term?.isActive ?? true
+
+  const activeStudents = React.useMemo(() => {
+    return students.filter((s) => isActiveEnrollmentForReport(s, isActiveTerm))
+  }, [students, isActiveTerm])
+
+  const excludedInactiveCount = students.length - activeStudents.length
+
+  const activeRooms = React.useMemo(() => {
+    const withActive = rooms.filter((r) => activeStudents.some((s) => s.roomId === r))
+    return withActive.length > 0 ? withActive : rooms
+  }, [rooms, activeStudents])
 
   // Displayed rooms for per-classroom sections (4, 5, 6, 7)
   const targetClassrooms = React.useMemo(() => {
     if (selectedRoomScope === 'ALL') {
-      return rooms
+      return activeRooms
     }
     return [selectedRoomScope]
-  }, [rooms, selectedRoomScope])
+  }, [activeRooms, selectedRoomScope])
 
   const toggleSection = (key: string) => {
     setIncludedSections((prev) => ({
@@ -312,6 +352,10 @@ export default function PP5ReportPage() {
   }
 
   const handlePrint = () => {
+    if (pdfLoadingCount > 0) {
+      toast.warning('กรุณารอให้เอกสาร PDF แนบประมวลผลเสร็จสิ้นก่อนสั่งพิมพ์')
+      return
+    }
     window.print()
   }
 
@@ -368,8 +412,11 @@ export default function PP5ReportPage() {
   const p4Weight = p4Cols.reduce((acc, c) => acc + c.weight, 0)
   const totalWeight = p1Weight + p2Weight + p3Weight + p4Weight || 100
 
-  // Total Course Statistics for Cover Page (01.ปก.pdf) across ALL students in the course
-  const totalStudentCount = students.length
+  // Course Statistics for Cover Page (01.ปก.pdf) scoped by selectedRoomScope (active students only)
+  const scopedStudents = selectedRoomScope === 'ALL'
+    ? activeStudents
+    : activeStudents.filter((s) => s.roomId === selectedRoomScope)
+  const totalStudentCount = scopedStudents.length
 
   const overallGradeStats: Record<string, number> = {
     '4': 0,
@@ -390,7 +437,7 @@ export default function PP5ReportPage() {
   const overallReading = { '3': 0, '2': 0, '1': 0, '0': 0 }
   const overallCompetency = { '3': 0, '2': 0, '1': 0, '0': 0 }
 
-  students.forEach((st) => {
+  scopedStudents.forEach((st) => {
     const finalGrade = st.evaluation?.specialGrade || st.evaluation?.grade || '0'
     if (overallGradeStats[finalGrade] !== undefined) {
       overallGradeStats[finalGrade]++
@@ -421,7 +468,8 @@ export default function PP5ReportPage() {
     : '0.00'
 
   return (
-    <div className="min-h-screen bg-muted/40 text-foreground font-sans print:bg-white print:text-black">
+    <RoleGuard>
+      <div className="min-h-screen bg-muted/40 text-foreground font-sans print:bg-white print:text-black">
       {/* Top Floating Control Bar (Hidden when printing) */}
       <header className="no-print sticky top-0 z-50 bg-background/95 backdrop-blur-md border-b border-border shadow-xs">
         <div className="max-w-7xl mx-auto px-3 sm:px-6 lg:px-8 py-2.5 sm:py-3 flex flex-wrap items-center justify-between gap-3">
@@ -460,8 +508,8 @@ export default function PP5ReportPage() {
                 onChange={(e) => setSelectedRoomScope(e.target.value)}
                 className="bg-transparent font-semibold text-foreground focus:outline-none cursor-pointer text-xs"
               >
-                <option value="ALL">★ พิมพ์ทั้งเล่ม (ทุกห้อง 1 - {rooms.length})</option>
-                {rooms.map((r) => (
+                <option value="ALL">★ พิมพ์ทั้งเล่ม (ทุกห้อง 1 - {activeRooms.length})</option>
+                {activeRooms.map((r) => (
                   <option key={r} value={r}>
                     พิมพ์เฉพาะห้อง ม.{r}
                   </option>
@@ -469,8 +517,20 @@ export default function PP5ReportPage() {
               </select>
             </div>
 
+            {/* Manage Attachments Modal Trigger */}
+            <button
+              type="button"
+              onClick={() => openAttachmentModal('attendance', selectedRoomScope)}
+              className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
+              title="แนบไฟล์ PDF เวลาเรียน (StudentCare) หรือ รายงานผล SGS สำหรับ ปพ.5"
+            >
+              <Upload className="w-3.5 h-3.5 text-brand-500 shrink-0" />
+              <span className="hidden sm:inline">จัดการไฟล์แนบ ปพ.5</span>
+              <span className="sm:hidden">ไฟล์แนบ</span>
+            </button>
+
             {/* Sections Selector Dropdown */}
-            <div className="relative">
+            <div className="relative" ref={sectionDropdownRef}>
               <button
                 type="button"
                 onClick={() => setIsSectionFilterOpen((prev) => !prev)}
@@ -497,12 +557,12 @@ export default function PP5ReportPage() {
                   <div className="space-y-1.5 text-xs">
                     {[
                       { key: 'cover', label: '1. ปกทางการรวมทุกห้อง (01.ปก)' },
-                      { key: 'description', label: '2. คำอธิบายรายวิชา (PDF/รูป/ข้อความ)' },
-                      { key: 'structure', label: '3. โครงสร้างรายวิชา (PDF/รูป/สัดส่วน)' },
-                      { key: 'studentcare', label: `4. เวลาเรียน StudentCare (ทุกห้อง ${rooms.length > 0 ? `1-${rooms.length}` : ''})` },
-                      { key: 'scores', label: `5. บันทึกคะแนน NewTEA (ทุกห้อง ${rooms.length > 0 ? `1-${rooms.length}` : ''})` },
-                      { key: 'assessments', label: `6. ประเมิน 3 ด้านรายข้อย่อย (ทุกห้อง ${rooms.length > 0 ? `1-${rooms.length}` : ''})` },
-                      { key: 'sgs', label: `7. ผลการเรียนจาก SGS (ทุกห้อง ${rooms.length > 0 ? `1-${rooms.length}` : ''})` }
+                      { key: 'description', label: `2. คำอธิบายรายวิชา (${descriptionAttachments.length > 0 ? `แนบ ${descriptionAttachments.length} ไฟล์` : 'ข้อความ'})` },
+                      { key: 'structure', label: `3. โครงสร้างรายวิชา (${structureAttachments.length > 0 ? `แนบ ${structureAttachments.length} ไฟล์` : 'สัดส่วน'})` },
+                      { key: 'studentcare', label: `4. เวลาเรียน StudentCare (${attendanceAttachments.length > 0 ? `แนบ ${attendanceAttachments.length} ไฟล์` : 'ยังไม่แนบ'})` },
+                      { key: 'scores', label: `5. บันทึกคะแนน ${shortSystemName} (ทุกห้อง ${activeRooms.length > 0 ? `1-${activeRooms.length}` : ''})` },
+                      { key: 'assessments', label: `6. ประเมิน 3 ด้านรายข้อย่อย (ทุกห้อง ${activeRooms.length > 0 ? `1-${activeRooms.length}` : ''})` },
+                      { key: 'sgs', label: `7. ผลการเรียนจาก SGS (${sgsAttachments.length > 0 ? `แนบ ${sgsAttachments.length} ไฟล์` : 'ยังไม่แนบ'})` }
                     ].map((sec) => (
                       <label
                         key={sec.key}
@@ -526,10 +586,14 @@ export default function PP5ReportPage() {
             <button
               type="button"
               onClick={handlePrint}
-              className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-bold shadow-xs shadow-brand-500/20 transition-all cursor-pointer"
+              disabled={pdfLoadingCount > 0}
+              className="flex items-center gap-1.5 sm:gap-2 px-3 py-1.5 sm:px-4 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 disabled:opacity-60 disabled:cursor-wait active:scale-98 text-white text-xs font-bold shadow-xs shadow-brand-500/20 transition-all cursor-pointer"
             >
               <Printer className="w-4 h-4 shrink-0" />
-              <span>พิมพ์ ปพ.5<span className="hidden sm:inline"> / บันทึก PDF</span></span>
+              <span>
+                {pdfLoadingCount > 0 ? 'กำลังเรนเดอร์ PDF...' : 'พิมพ์ ปพ.5'}
+                {pdfLoadingCount === 0 && <span className="hidden sm:inline"> / บันทึก PDF</span>}
+              </span>
             </button>
           </div>
         </div>
@@ -537,26 +601,45 @@ export default function PP5ReportPage() {
 
       {/* Main Printable Sheets Container */}
       <main className="max-w-[210mm] mx-auto py-8 print:p-0 print:m-0 print:max-w-none">
+        {excludedInactiveCount > 0 && (
+          <div className="no-print mb-4 px-4 py-2.5 rounded-xl bg-amber-500/10 border border-amber-500/25 text-amber-800 dark:text-amber-200 text-xs font-medium flex items-center justify-between gap-2">
+            <span>
+              ระบบตัดรายชื่อนักเรียนที่ย้ายออก/พ้นสภาพ จำนวน <strong>{excludedInactiveCount}</strong> คน ออกจากการคำนวณยอด ร้อยละ และเอกสาร ปพ.5 เรียบร้อยแล้ว
+            </span>
+          </div>
+        )}
         {/* ========================================================================= */}
         {/* PART 1: COVER PAGE (ตรงตามแบบ 01.ปก.pdf 100% All-in-One ใน 1 หน้า A4)      */}
         {/* ========================================================================= */}
         {includedSections.cover && (
-          <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]">
+          <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]">
             <div className="space-y-1.5 text-center">
               {/* Emblem */}
               <img
-                src="/school-logo.png"
+                src={siteLogo || '/school-logo.png'}
                 alt="ตราโรงเรียนเตรียมอุดมศึกษา ภาคเหนือ"
+                onError={(e) => {
+                  const target = e.currentTarget
+                  if (!target.src.endsWith('/school-logo.png')) {
+                    target.src = '/school-logo.png'
+                  }
+                }}
                 className="w-16 h-auto mx-auto object-contain mb-1"
               />
               <h1 className="text-base font-bold text-black tracking-tight">
                 แบบบันทึกผลการเรียนประจำรายวิชา
               </h1>
               <div className="flex items-center justify-center gap-3 text-[11px] font-semibold text-black">
-                <span>โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
-                <span>ตำบลหัวรอ</span>
-                <span>อำเภอเมืองพิษณุโลก</span>
-                <span>จังหวัดพิษณุโลก</span>
+                <span>{schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
+                {schoolAddress ? (
+                  <span>{schoolAddress}</span>
+                ) : (
+                  <>
+                    <span>ตำบลหัวรอ</span>
+                    <span>อำเภอเมืองพิษณุโลก</span>
+                    <span>จังหวัดพิษณุโลก</span>
+                  </>
+                )}
               </div>
 
               {/* Course & Semester Info Grid */}
@@ -606,7 +689,7 @@ export default function PP5ReportPage() {
             <div className="my-1.5">
               <table className="w-full text-[10px] border-collapse border border-black text-black">
                 <tbody>
-                  {rooms.map((rm) => {
+                  {activeRooms.map((rm) => {
                     const advList = advisorsByRoom[rm] || []
                     const adv1 = advList[0] || '-'
                     const adv2 = advList[1] || ''
@@ -929,8 +1012,8 @@ export default function PP5ReportPage() {
                     </div>
                   </div>
                   <div className="w-64 border-b border-dotted border-black h-4" />
-                  <p className="font-bold text-[11px]">(นายยงค์ยุทธ รุ่งแจ้ง)</p>
-                  <p className="text-[10px]">ผู้อำนวยการโรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</p>
+                  <p className="font-bold text-[11px]">({directorName || 'นายยงค์ยุทธ รุ่งแจ้ง'})</p>
+                  <p className="text-[10px]">{directorTitle || 'ผู้อำนวยการโรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</p>
                   <p className="text-[9px] text-slate-700">วันที่ ...... เดือน .......................... พ.ศ. ............</p>
                 </div>
               </div>
@@ -944,17 +1027,20 @@ export default function PP5ReportPage() {
         {includedSections.description && (
           <>
             {descriptionAttachments.length > 0 ? (
-              descriptionAttachments[0].type === 'pdf' ? (
-                <PdfPagesRenderer
-                  pdfUrl={descriptionAttachments[0].url}
-                  title="คำอธิบายรายวิชา (Course Description)"
-                  courseCode={course.courseCode}
-                />
-              ) : (
-                descriptionAttachments.map((img, idx) => (
+              descriptionAttachments.map((att, idx) =>
+                att.type === 'pdf' ? (
+                  <PdfPagesRenderer
+                    key={`desc-pdf-${idx}`}
+                    pdfUrl={resolveCourseAttachmentUrl(courseId, att.url)}
+                    title="คำอธิบายรายวิชา (Course Description)"
+                    courseCode={course.courseCode}
+                    footerLabel={`แบบ ปพ.5 — ${schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}`}
+                    onStatusChange={handlePdfStatusChange}
+                  />
+                ) : (
                   <section
                     key={`desc-img-${idx}`}
-                    className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                    className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
                   >
                     <div className="border-b border-black pb-2 text-center space-y-0.5">
                       <div className="flex justify-between items-center text-[10px] font-semibold text-slate-700">
@@ -967,23 +1053,23 @@ export default function PP5ReportPage() {
 
                     <div className="my-auto flex justify-center items-center py-2">
                       <img
-                        src={img.url}
+                        src={resolveCourseAttachmentUrl(courseId, att.url)}
                         alt={`คำอธิบายรายวิชา หน้าที่ ${idx + 1}`}
                         className="max-h-[250mm] w-auto max-w-full object-contain mx-auto border border-slate-300 rounded-lg print:border-none"
                       />
                     </div>
 
                     <div className="pt-2 border-t border-black text-[10px] text-slate-700 flex justify-between">
-                      <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
+                      <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
                       <span>
                         คำอธิบายรายวิชา {course.courseCode} (หน้า {idx + 1}/{descriptionAttachments.length})
                       </span>
                     </div>
                   </section>
-                ))
+                )
               )
             ) : (
-              <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
+              <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
                 <div className="space-y-6">
                   <div className="border-b-2 border-black pb-3 text-center space-y-1">
                     <h2 className="text-xl font-bold tracking-tight text-black">
@@ -1002,14 +1088,14 @@ export default function PP5ReportPage() {
                       course.description
                     ) : (
                       <div className="p-8 rounded-xl border border-dashed border-slate-300 text-center text-slate-400 text-xs italic">
-                        (อยู่ระหว่างการบันทึกคำอธิบายรายวิชาในระบบ NewTEA หรือแนบไฟล์เอกสาร)
+                        (อยู่ระหว่างการบันทึกคำอธิบายรายวิชาในระบบ {shortSystemName} หรือแนบไฟล์เอกสาร)
                       </div>
                     )}
                   </div>
                 </div>
 
                 <div className="pt-4 border-t border-slate-300 text-[10px] text-slate-600 flex justify-between">
-                  <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
+                  <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
                   <span>คำอธิบายรายวิชา {course.courseCode}</span>
                 </div>
               </section>
@@ -1023,17 +1109,20 @@ export default function PP5ReportPage() {
         {includedSections.structure && (
           <>
             {structureAttachments.length > 0 ? (
-              structureAttachments[0].type === 'pdf' ? (
-                <PdfPagesRenderer
-                  pdfUrl={structureAttachments[0].url}
-                  title="โครงสร้างรายวิชาและสัดส่วนคะแนนการประเมิน"
-                  courseCode={course.courseCode}
-                />
-              ) : (
-                structureAttachments.map((img, idx) => (
+              structureAttachments.map((att, idx) =>
+                att.type === 'pdf' ? (
+                  <PdfPagesRenderer
+                    key={`struct-pdf-${idx}`}
+                    pdfUrl={resolveCourseAttachmentUrl(courseId, att.url)}
+                    title="โครงสร้างรายวิชาและสัดส่วนคะแนนการประเมิน"
+                    courseCode={course.courseCode}
+                    footerLabel={`แบบ ปพ.5 — ${schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}`}
+                    onStatusChange={handlePdfStatusChange}
+                  />
+                ) : (
                   <section
                     key={`struct-img-${idx}`}
-                    className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                    className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
                   >
                     <div className="border-b border-black pb-2 text-center space-y-0.5">
                       <div className="flex justify-between items-center text-[10px] font-semibold text-slate-700">
@@ -1046,23 +1135,23 @@ export default function PP5ReportPage() {
 
                     <div className="my-auto flex justify-center items-center py-2">
                       <img
-                        src={img.url}
+                        src={resolveCourseAttachmentUrl(courseId, att.url)}
                         alt={`โครงสร้างรายวิชา หน้าที่ ${idx + 1}`}
                         className="max-h-[250mm] w-auto max-w-full object-contain mx-auto border border-slate-300 rounded-lg print:border-none"
                       />
                     </div>
 
                     <div className="pt-2 border-t border-black text-[10px] text-slate-700 flex justify-between">
-                      <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
+                      <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
                       <span>
                         โครงสร้างรายวิชา {course.courseCode} (หน้า {idx + 1}/{structureAttachments.length})
                       </span>
                     </div>
                   </section>
-                ))
+                )
               )
             ) : (
-              <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
+              <section className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]">
                 <div className="space-y-6">
                   <div className="border-b-2 border-black pb-3 text-center space-y-1">
                     <h2 className="text-xl font-bold tracking-tight text-black">
@@ -1083,7 +1172,7 @@ export default function PP5ReportPage() {
                         course.structureData
                       ) : (
                         <span className="text-slate-400 italic">
-                          (อยู่ระหว่างการบันทึกโครงสร้างหน่วยการเรียนรู้ในระบบ NewTEA หรือแนบไฟล์เอกสาร)
+                          (อยู่ระหว่างการบันทึกโครงสร้างหน่วยการเรียนรู้ในระบบ {shortSystemName} หรือแนบไฟล์เอกสาร)
                         </span>
                       )}
                     </div>
@@ -1149,7 +1238,7 @@ export default function PP5ReportPage() {
                 </div>
 
                 <div className="pt-4 border-t border-slate-300 text-[10px] text-slate-600 flex justify-between">
-                  <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
+                  <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
                   <span>โครงสร้างรายวิชา {course.courseCode}</span>
                 </div>
               </section>
@@ -1158,78 +1247,129 @@ export default function PP5ReportPage() {
         )}
 
         {/* ========================================================================= */}
-        {/* PART 4: STUDENTCARE ATTENDANCE SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 15)     */}
+        {/* PART 4: STUDENTCARE ATTENDANCE SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 16)     */}
         {/* ========================================================================= */}
         {includedSections.studentcare && (
           <>
+            {/* If general attachment for ALL rooms exists and user is viewing ALL rooms */}
+            {selectedRoomScope === 'ALL' && getGeneralAttachments(attendanceAttachments).length > 0
+              ? getGeneralAttachments(attendanceAttachments).map((att, idx) =>
+                  att.type === 'pdf' ? (
+                    <PdfPagesRenderer
+                      key={`studentcare-general-pdf-${idx}`}
+                      pdfUrl={resolveCourseAttachmentUrl(courseId, att.url)}
+                      title="แบบบันทึกเวลาเรียนประจำรายวิชา (StudentCare)"
+                      courseCode={course.courseCode}
+                      footerLabel={`แบบ ปพ.5 — ${schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}`}
+                      onStatusChange={handlePdfStatusChange}
+                    />
+                  ) : (
+                    <section
+                      key={`studentcare-general-img-${idx}`}
+                      className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                    >
+                      <div className="border-b border-black pb-2 text-center space-y-0.5">
+                        <div className="flex justify-between items-center text-[10px] font-semibold text-slate-700">
+                          <span>รหัสวิชา {course.courseCode} รายวิชา {course.courseName}</span>
+                          <span>รายงานเวลาเรียน StudentCare</span>
+                        </div>
+                      </div>
+                      <div className="my-auto flex justify-center items-center py-2">
+                        <img src={resolveCourseAttachmentUrl(courseId, att.url)} alt="เวลาเรียน" className="max-h-[250mm] w-auto max-w-full object-contain mx-auto" />
+                      </div>
+                      <div className="pt-2 border-t border-black text-[10px] text-slate-700 flex justify-between">
+                        <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
+                        <span>รายงานเวลาเรียน StudentCare</span>
+                      </div>
+                    </section>
+                  )
+                )
+              : null}
+
             {targetClassrooms.map((room) => {
-              const roomStudents = students.filter((s) => s.roomId === room)
+              const roomStudents = activeStudents.filter((s) => s.roomId === room)
               if (roomStudents.length === 0) return null
 
+              const roomAtts = getAttachmentsForRoom(attendanceAttachments, room, activeRooms.length, selectedRoomScope)
+
+              if (roomAtts.length > 0) {
+                return roomAtts.map((att, idx) =>
+                  att.type === 'pdf' ? (
+                    <PdfPagesRenderer
+                      key={`studentcare-pdf-${room}-${idx}`}
+                      pdfUrl={resolveCourseAttachmentUrl(courseId, att.url)}
+                      title={`แบบบันทึกเวลาเรียนประจำห้องเรียน (StudentCare) ชั้น ม.${room}`}
+                      courseCode={course.courseCode}
+                      footerLabel={`แบบ ปพ.5 — ${schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}`}
+                      onStatusChange={handlePdfStatusChange}
+                    />
+                  ) : (
+                    <section
+                      key={`studentcare-img-${room}-${idx}`}
+                      className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                    >
+                      <div className="border-b border-black pb-2 text-center space-y-0.5">
+                        <div className="flex justify-between items-center text-[10px] font-semibold text-slate-700">
+                          <span>รหัสวิชา {course.courseCode} รายวิชา {course.courseName} • ชั้น ม.{room}</span>
+                          <span>รายงานเวลาเรียน StudentCare</span>
+                        </div>
+                      </div>
+                      <div className="my-auto flex justify-center items-center py-2">
+                        <img src={resolveCourseAttachmentUrl(courseId, att.url)} alt={`เวลาเรียน ม.${room}`} className="max-h-[250mm] w-auto max-w-full object-contain mx-auto" />
+                      </div>
+                      <div className="pt-2 border-t border-black text-[10px] text-slate-700 flex justify-between">
+                        <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
+                        <span>รายงานเวลาเรียน StudentCare ม.{room}</span>
+                      </div>
+                    </section>
+                  )
+                )
+              }
+
+              // If general ALL attachment exists in ALL mode, do not show missing card either
+              if (selectedRoomScope === 'ALL' && getGeneralAttachments(attendanceAttachments).length > 0) {
+                return null
+              }
+
+              // IF NOT ATTACHED: DO NOT print any section! (Zero blank pages)
+              // Only render a no-print status card on screen for teacher awareness
               return (
-                <section
-                  key={`studentcare-${room}`}
-                  className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]"
+                <div
+                  key={`studentcare-missing-${room}`}
+                  className="no-print p-4 rounded-2xl border-2 border-dashed border-border bg-card/60 backdrop-blur-xs text-center space-y-2 my-4 shadow-2xs"
                 >
-                  <div className="space-y-6">
-                    <div className="border-b-2 border-black pb-3 text-center space-y-1">
-                      <h2 className="text-xl font-bold tracking-tight text-black">
-                        แบบบันทึกเวลาเรียนประจำห้องเรียน (StudentCare)
-                      </h2>
-                      <p className="text-xs text-black">
-                        รหัสวิชา {course.courseCode} รายวิชา {course.courseName} • ชั้นมัธยมศึกษาปีที่ {room}
-                      </p>
-                      <p className="text-xs text-slate-700">
-                        ภาคเรียนที่ {course.term?.semester || 1} ปีการศึกษา {course.term?.year || 2569}
-                      </p>
-                    </div>
-
-                    {/* Placeholder Box for Physical / Exported Studentcare Attachment */}
-                    <div className="my-10 p-12 rounded-3xl border-2 border-dashed border-slate-400 bg-slate-50/60 text-center space-y-4 flex flex-col items-center justify-center min-h-[380px]">
-                      <div className="w-16 h-16 rounded-2xl bg-white border border-slate-300 shadow-xs flex items-center justify-center text-slate-700">
-                        <Clock className="w-8 h-8" />
-                      </div>
-                      <div className="space-y-1.5 max-w-md">
-                        <p className="text-base font-bold text-black">
-                          พื้นที่สำหรับสอดแทรกแบบบันทึกเวลาเรียน ชั้น ม.{room}
-                        </p>
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          (โปรดพิมพ์รายงานบันทึกเวลาเรียนฉบับสมบูรณ์จากระบบ StudentCare แล้วนำมาสอดแทรกหรือเย็บรวม ณ หน้านี้)
-                        </p>
-                      </div>
-
-                      <div className="pt-4 border-t border-slate-300 text-xs text-black space-y-1">
-                        <p>
-                          <span className="font-bold">นักเรียนในห้อง:</span> {roomStudents.length} คน |{' '}
-                          <span className="font-bold">เวลาเรียนทั้งหมด:</span> {course.totalHours} ชั่วโมง
-                        </p>
-                        <p>
-                          <span className="font-bold">เกณฑ์เวลาเรียนขั้นต่ำ (80%):</span> {(course.totalHours * 0.8).toFixed(1)} ชั่วโมง
-                        </p>
-                        <p className="text-[11px] text-slate-600 italic pt-1">
-                          * ผู้เรียนที่มีเวลาเรียนต่ำกว่าร้อยละ 80 ของเวลาเรียนทั้งหมด จะมีผลการเรียนเป็น &ldquo;มส&rdquo; (หมดสิทธิ์สอบ)
-                        </p>
-                      </div>
-                    </div>
+                  <div className="w-8 h-8 rounded-xl bg-muted text-muted-foreground flex items-center justify-center mx-auto">
+                    <Clock className="w-4 h-4" />
                   </div>
-
-                  <div className="pt-4 border-t border-slate-300 text-[10px] text-slate-600 flex justify-between">
-                    <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
-                    <span>รายงานเวลาเรียน StudentCare ห้อง ม.{room}</span>
+                  <div>
+                    <p className="text-xs font-bold text-foreground">
+                      ยังไม่มีไฟล์แนบเวลาเรียน StudentCare ห้อง ม.{room}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      หน้านี้จะไม่ถูกพิมพ์ในเล่ม ปพ.5 (ยกเลิกการพิมพ์หน้าว่างแล้ว) หากต้องการใส่ในเล่มโปรดแนบไฟล์ PDF
+                    </p>
                   </div>
-                </section>
+                  <button
+                    type="button"
+                    onClick={() => openAttachmentModal('attendance', room)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs cursor-pointer transition-all shadow-xs"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>+ แนบไฟล์เวลาเรียน ม.{room}</span>
+                  </button>
+                </div>
               )
             })}
           </>
         )}
 
         {/* ========================================================================= */}
-        {/* PART 5: NEWTEA GRADEBOOK SCORE SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 15)     */}
+        {/* PART 5: NEWTEA GRADEBOOK SCORE SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 16)     */}
         {/* ========================================================================= */}
         {includedSections.scores && (
           <>
             {targetClassrooms.map((room) => {
-              const roomStudents = students
+              const roomStudents = activeStudents
                 .filter((s) => s.roomId === room)
                 .sort((a, b) => a.seatNo - b.seatNo)
               if (roomStudents.length === 0) return null
@@ -1250,7 +1390,7 @@ export default function PP5ReportPage() {
               return (
                 <section
                   key={`scores-${room}`}
-                  className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[12mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                  className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[12mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
                 >
                   <div className="space-y-3">
                     <div className="border-b-2 border-black pb-1.5 flex items-center justify-between">
@@ -1286,10 +1426,22 @@ export default function PP5ReportPage() {
                       </thead>
                       <tbody>
                         {roomStudents.map((st, idx) => {
-                          const p1Score = p1Cols.reduce((acc, col) => acc + (st.absentMap[col.id] ? 0 : (st.scores[col.id] || 0)), 0)
-                          const p2Score = p2Cols.reduce((acc, col) => acc + (st.absentMap[col.id] ? 0 : (st.scores[col.id] || 0)), 0)
-                          const p3Score = p3Cols.reduce((acc, col) => acc + (st.absentMap[col.id] ? 0 : (st.scores[col.id] || 0)), 0)
-                          const p4Score = p4Cols.reduce((acc, col) => acc + (st.absentMap[col.id] ? 0 : (st.scores[col.id] || 0)), 0)
+                          const calcWeightedPeriod = (cols: ScoreColumn[]) => {
+                            const raw = cols.reduce(
+                              (acc, col) =>
+                                acc +
+                                (st.absentMap[col.id]
+                                  ? 0
+                                  : ((st.scores[col.id] || 0) / (col.maxScore || 1)) * (col.weight || 0)),
+                              0
+                            )
+                            const rounded = Math.round(raw * 10) / 10
+                            return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1)
+                          }
+                          const p1Score = calcWeightedPeriod(p1Cols)
+                          const p2Score = calcWeightedPeriod(p2Cols)
+                          const p3Score = calcWeightedPeriod(p3Cols)
+                          const p4Score = calcWeightedPeriod(p4Cols)
 
                           const total = st.evaluation?.totalScore !== undefined
                             ? st.evaluation.totalScore
@@ -1302,7 +1454,7 @@ export default function PP5ReportPage() {
                             <tr key={st.enrollmentId} className="hover:bg-slate-50 border-b border-black">
                               <td className="border border-black px-0.5 py-0.5 text-center font-mono">{st.seatNo || idx + 1}</td>
                               <td className="border border-black px-1 py-0.5 text-center font-mono">{st.studentCode}</td>
-                              <td className="border border-black px-1.5 py-0.5 truncate max-w-[130px]">
+                              <td className="border border-black px-1.5 py-0.5 whitespace-normal break-words max-w-[130px]">
                                 {st.prefix}{st.firstName} {st.lastName}
                               </td>
                               <td className="border border-black px-1 py-0.5 text-center font-mono">{p1Score}</td>
@@ -1332,7 +1484,7 @@ export default function PP5ReportPage() {
                   </div>
 
                   <div className="pt-2 border-t border-slate-300 text-[9.5px] text-slate-600 flex justify-between">
-                    <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
+                    <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
                     <span>ตารางคะแนนรวมและเกรด ห้อง ม.{room}</span>
                   </div>
                 </section>
@@ -1342,12 +1494,12 @@ export default function PP5ReportPage() {
         )}
 
         {/* ========================================================================= */}
-        {/* PART 6: 3D ASSESSMENTS SUMMARY SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 15)     */}
+        {/* PART 6: 3D ASSESSMENTS SUMMARY SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 16)     */}
         {/* ========================================================================= */}
         {includedSections.assessments && (
           <>
             {targetClassrooms.map((room) => {
-              const roomStudents = students
+              const roomStudents = activeStudents
                 .filter((s) => s.roomId === room)
                 .sort((a, b) => a.seatNo - b.seatNo)
               if (roomStudents.length === 0) return null
@@ -1355,7 +1507,7 @@ export default function PP5ReportPage() {
               return (
                 <section
                   key={`assessments-${room}`}
-                  className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[12mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                  className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[12mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
                 >
                   <div className="space-y-3">
                     <div className="border-b-2 border-black pb-1.5 flex items-center justify-between">
@@ -1417,7 +1569,7 @@ export default function PP5ReportPage() {
                           return (
                             <tr key={st.enrollmentId} className="hover:bg-slate-50 border-b border-black">
                               <td className="border border-black px-0.5 py-0.5 text-center font-mono">{st.seatNo || idx + 1}</td>
-                              <td className="border border-black px-1.5 py-0.5 truncate max-w-[110px]">
+                              <td className="border border-black px-1.5 py-0.5 whitespace-normal break-words max-w-[110px]">
                                 {st.prefix}{st.firstName} {st.lastName}
                               </td>
 
@@ -1451,7 +1603,7 @@ export default function PP5ReportPage() {
                   </div>
 
                   <div className="pt-2 border-t border-slate-300 text-[9.5px] text-slate-600 flex justify-between">
-                    <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
+                    <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
                     <span>สรุปผลการประเมิน 3 ด้าน ห้อง ม.{room}</span>
                   </div>
                 </section>
@@ -1461,68 +1613,138 @@ export default function PP5ReportPage() {
         )}
 
         {/* ========================================================================= */}
-        {/* PART 7: SGS GRADE REPORT SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 15)           */}
+        {/* PART 7: SGS GRADE REPORT SHEETS (เรียงทุกห้องตั้งแต่ห้อง 1 - 16)           */}
         {/* ========================================================================= */}
         {includedSections.sgs && (
           <>
+            {/* If general attachment for ALL rooms exists and user is viewing ALL rooms */}
+            {selectedRoomScope === 'ALL' && getGeneralAttachments(sgsAttachments).length > 0
+              ? getGeneralAttachments(sgsAttachments).map((att, idx) =>
+                  att.type === 'pdf' ? (
+                    <PdfPagesRenderer
+                      key={`sgs-general-pdf-${idx}`}
+                      pdfUrl={resolveCourseAttachmentUrl(courseId, att.url)}
+                      title="แบบรายงานผลการเรียนจากระบบ SGS"
+                      courseCode={course.courseCode}
+                      footerLabel={`แบบ ปพ.5 — ${schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}`}
+                      onStatusChange={handlePdfStatusChange}
+                    />
+                  ) : (
+                    <section
+                      key={`sgs-general-img-${idx}`}
+                      className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                    >
+                      <div className="border-b border-black pb-2 text-center space-y-0.5">
+                        <div className="flex justify-between items-center text-[10px] font-semibold text-slate-700">
+                          <span>รหัสวิชา {course.courseCode} รายวิชา {course.courseName}</span>
+                          <span>รายงานผลการเรียน SGS</span>
+                        </div>
+                      </div>
+                      <div className="my-auto flex justify-center items-center py-2">
+                        <img src={resolveCourseAttachmentUrl(courseId, att.url)} alt="ผลการเรียน SGS" className="max-h-[250mm] w-auto max-w-full object-contain mx-auto" />
+                      </div>
+                      <div className="pt-2 border-t border-black text-[10px] text-slate-700 flex justify-between">
+                        <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
+                        <span>รายงานผลการเรียน SGS</span>
+                      </div>
+                    </section>
+                  )
+                )
+              : null}
+
             {targetClassrooms.map((room) => {
-              const roomStudents = students.filter((s) => s.roomId === room)
+              const roomStudents = activeStudents.filter((s) => s.roomId === room)
               if (roomStudents.length === 0) return null
 
+              const roomAtts = getAttachmentsForRoom(sgsAttachments, room, activeRooms.length, selectedRoomScope)
+
+              if (roomAtts.length > 0) {
+                return roomAtts.map((att, idx) =>
+                  att.type === 'pdf' ? (
+                    <PdfPagesRenderer
+                      key={`sgs-pdf-${room}-${idx}`}
+                      pdfUrl={resolveCourseAttachmentUrl(courseId, att.url)}
+                      title={`แบบรายงานผลการเรียนจากระบบ SGS ชั้น ม.${room}`}
+                      courseCode={course.courseCode}
+                      footerLabel={`แบบ ปพ.5 — ${schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}`}
+                      onStatusChange={handlePdfStatusChange}
+                    />
+                  ) : (
+                    <section
+                      key={`sgs-img-${room}-${idx}`}
+                      className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] print:min-h-0 print:h-auto p-[10mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[8mm]"
+                    >
+                      <div className="border-b border-black pb-2 text-center space-y-0.5">
+                        <div className="flex justify-between items-center text-[10px] font-semibold text-slate-700">
+                          <span>รหัสวิชา {course.courseCode} รายวิชา {course.courseName} • ชั้น ม.{room}</span>
+                          <span>รายงานผลการเรียน SGS</span>
+                        </div>
+                      </div>
+                      <div className="my-auto flex justify-center items-center py-2">
+                        <img src={resolveCourseAttachmentUrl(courseId, att.url)} alt={`ผลการเรียน SGS ม.${room}`} className="max-h-[250mm] w-auto max-w-full object-contain mx-auto" />
+                      </div>
+                      <div className="pt-2 border-t border-black text-[10px] text-slate-700 flex justify-between">
+                        <span>แบบ ปพ.5 — {schoolName || 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ'}</span>
+                        <span>รายงานผลการเรียน SGS ม.{room}</span>
+                      </div>
+                    </section>
+                  )
+                )
+              }
+
+              // If general ALL attachment exists in ALL mode, do not show missing card either
+              if (selectedRoomScope === 'ALL' && getGeneralAttachments(sgsAttachments).length > 0) {
+                return null
+              }
+
+              // IF NOT ATTACHED: DO NOT print any section! (Zero blank pages)
+              // Only render a no-print status card on screen for teacher awareness
               return (
-                <section
-                  key={`sgs-${room}`}
-                  className="bg-white text-black shadow-md border border-slate-200 min-h-[297mm] p-[16mm] flex flex-col justify-between mb-8 page-break print:shadow-none print:border-none print:m-0 print:p-[12mm]"
+                <div
+                  key={`sgs-missing-${room}`}
+                  className="no-print p-4 rounded-2xl border-2 border-dashed border-border bg-card/60 backdrop-blur-xs text-center space-y-2 my-4 shadow-2xs"
                 >
-                  <div className="space-y-6">
-                    <div className="border-b-2 border-black pb-3 text-center space-y-1">
-                      <h2 className="text-xl font-bold tracking-tight text-black">
-                        แบบรายงานผลการเรียนจากระบบ SGS (Secondary Grading System)
-                      </h2>
-                      <p className="text-xs text-black">
-                        รหัสวิชา {course.courseCode} รายวิชา {course.courseName} • ชั้นมัธยมศึกษาปีที่ {room}
-                      </p>
-                      <p className="text-xs text-slate-700">
-                        ภาคเรียนที่ {course.term?.semester || 1} ปีการศึกษา {course.term?.year || 2569}
-                      </p>
-                    </div>
-
-                    {/* Placeholder Box for SGS Printed Report Attachment */}
-                    <div className="my-10 p-12 rounded-3xl border-2 border-dashed border-slate-400 bg-slate-50/60 text-center space-y-4 flex flex-col items-center justify-center min-h-[380px]">
-                      <div className="w-16 h-16 rounded-2xl bg-white border border-slate-300 shadow-xs flex items-center justify-center text-slate-700">
-                        <FileText className="w-8 h-8" />
-                      </div>
-                      <div className="space-y-1.5 max-w-md">
-                        <p className="text-base font-bold text-black">
-                          พื้นที่สำหรับสอดแทรกแบบรายงานผลการเรียน SGS ชั้น ม.{room}
-                        </p>
-                        <p className="text-xs text-slate-600 leading-relaxed">
-                          (โปรดพิมพ์แบบรายงานผลการเรียนที่ได้รับอนุมัติจากระบบ SGS ของ สพฐ. แล้วนำมาสอดแทรกหรือเย็บรวม ณ หน้านี้)
-                        </p>
-                      </div>
-
-                      <div className="pt-4 border-t border-slate-300 text-xs text-black space-y-1">
-                        <p>
-                          <span className="font-bold">นักเรียนในห้อง:</span> {roomStudents.length} คน |{' '}
-                          <span className="font-bold">สถานะการโอนคะแนน SGS:</span> โอนคะแนนเรียบร้อย
-                        </p>
-                        <p className="text-[11px] text-slate-600 italic pt-1">
-                          * เอกสาร ปพ.5 สมบูรณ์จะต้องแนบผลการเรียนจากระบบ SGS ควบคู่กับสมุดบันทึกผลการเรียนประจำรายวิชาเสมอ
-                        </p>
-                      </div>
-                    </div>
+                  <div className="w-8 h-8 rounded-xl bg-muted text-muted-foreground flex items-center justify-center mx-auto">
+                    <FileText className="w-4 h-4" />
                   </div>
-
-                  <div className="pt-4 border-t border-slate-300 text-[10px] text-slate-600 flex justify-between">
-                    <span>แบบ ปพ.5 — โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ</span>
-                    <span>รายงานผลการเรียน SGS ห้อง ม.{room}</span>
+                  <div>
+                    <p className="text-xs font-bold text-foreground">
+                      ยังไม่มีไฟล์แนบรายงานผลการเรียน SGS ห้อง ม.{room}
+                    </p>
+                    <p className="text-[11px] text-muted-foreground">
+                      หน้านี้จะไม่ถูกพิมพ์ในเล่ม ปพ.5 (ยกเลิกการพิมพ์หน้าว่างแล้ว) หากต้องการใส่ในเล่มโปรดแนบไฟล์ PDF
+                    </p>
                   </div>
-                </section>
+                  <button
+                    type="button"
+                    onClick={() => openAttachmentModal('sgs', room)}
+                    className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-bold text-xs cursor-pointer transition-all shadow-xs"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>+ แนบไฟล์ผลการเรียน SGS ม.{room}</span>
+                  </button>
+                </div>
               )
             })}
           </>
         )}
       </main>
-    </div>
+
+      {/* Quick Attachment Modal for PP5 */}
+      {isAttachmentModalOpen && course && (
+        <CourseAttachmentModal
+          isOpen={isAttachmentModalOpen}
+          onClose={() => setIsAttachmentModalOpen(false)}
+          courseId={courseId}
+          course={course}
+          rooms={rooms}
+          initialTab={modalInitialTab}
+          initialRoom={modalInitialRoom}
+          showCourseInfoForm={false}
+          onUpdated={loadData}
+        />
+      )}
+      </div>
+    </RoleGuard>
   )
 }

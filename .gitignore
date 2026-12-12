@@ -32,7 +32,6 @@ tmp/
 
 # Uploads & User Generated Files
 uploads/
-../../data/uploads/tea/
 
 # OS Specific
 .DS_Store
@@ -57,3 +56,4 @@ yarn-debug.log*
 yarn-error.log*
 pnpm-debug.log*
 bun.lockb
+*.tsbuildinfo

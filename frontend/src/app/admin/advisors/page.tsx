@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { RoleGuard } from '@/components/role-guard'
+import { useSession } from '@/lib/auth-client'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { fetchApi, uploadFileApi } from '@/lib/api'
@@ -12,15 +13,11 @@ import {
   Plus,
   Upload,
   Download,
-  ShieldCheck,
   Edit2,
   Trash2,
   X,
   FileSpreadsheet,
-  FileText,
-  Users,
-  CheckCircle2,
-  AlertCircle
+  FileText
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -54,7 +51,7 @@ export default function AdvisorsManagementPage() {
   const [selectedGrade, setSelectedGrade] = React.useState<string>('')
   const [searchQuery, setSearchQuery] = React.useState<string>('')
   const [currentPage, setCurrentPage] = React.useState(1)
-  const [pageSize, setPageSize] = React.useState(15)
+  const [pageSize, setPageSize] = React.useState(16)
 
   // Add / Assign Modal State
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false)
@@ -83,6 +80,10 @@ export default function AdvisorsManagementPage() {
   const [uploadFile, setUploadFile] = React.useState<File | null>(null)
   const [isUploading, setIsUploading] = React.useState(false)
 
+  const { data: session } = useSession()
+  const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
+  const canManageAdvisors = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
+
   // Load advisors data
   const loadData = React.useCallback(async () => {
     setIsLoading(true)
@@ -104,8 +105,15 @@ export default function AdvisorsManagementPage() {
   }, [])
 
   React.useEffect(() => {
-    loadData()
-  }, [loadData])
+    if (!canManageAdvisors) return
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadData()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [canManageAdvisors, loadData])
 
   // Filtered Rooms
   const filteredRooms = React.useMemo(() => {
@@ -130,6 +138,15 @@ export default function AdvisorsManagementPage() {
 
   const totalPages = Math.ceil(filteredRooms.length / pageSize) || 1
   const paginatedRooms = paginateArray(filteredRooms, currentPage, pageSize)
+
+  const gradeCounts = React.useMemo(() => {
+    return {
+      all: rooms.length || 48,
+      m4: rooms.filter((r) => r.gradeLevel === 4).length || 16,
+      m5: rooms.filter((r) => r.gradeLevel === 5).length || 16,
+      m6: rooms.filter((r) => r.gradeLevel === 6).length || 16,
+    }
+  }, [rooms])
 
   // Open Add modal with defaults
   const handleOpenAddModal = (roomId?: string, order?: number) => {
@@ -252,10 +269,10 @@ export default function AdvisorsManagementPage() {
   }, [advisorsByRoom])
 
   return (
-    <RoleGuard allowedRoles={['ADMIN']}>
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
         title="จัดการข้อมูลครูที่ปรึกษา (Advisory Teachers)"
-        description="กำหนดครูที่ปรึกษาประจำห้อง 45 ห้อง (1-3 ท่าน/ห้อง) โรงเรียนเตรียมอุดมศึกษาภาคเหนือ"
+        description="กำหนดครูที่ปรึกษาประจำห้อง 48 ห้อง (1-3 ท่าน/ห้อง) โรงเรียนเตรียมอุดมศึกษาภาคเหนือ"
         badge={`${totalAssigned} ท่าน`}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
@@ -308,17 +325,44 @@ export default function AdvisorsManagementPage() {
                 }}
                 className="w-full px-3 py-2 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-all"
               >
-                <option value="">ทุกระดับชั้น (45 ห้อง)</option>
-                <option value="4">มัธยมศึกษาปีที่ 4 (4.1 - 4.15)</option>
-                <option value="5">มัธยมศึกษาปีที่ 5 (5.1 - 5.15)</option>
-                <option value="6">มัธยมศึกษาปีที่ 6 (6.1 - 6.15)</option>
+                <option value="">ทุกระดับชั้น ({gradeCounts.all} ห้อง)</option>
+                <option value="4">มัธยมศึกษาปีที่ 4 ({gradeCounts.m4} ห้อง)</option>
+                <option value="5">มัธยมศึกษาปีที่ 5 ({gradeCounts.m5} ห้อง)</option>
+                <option value="6">มัธยมศึกษาปีที่ 6 ({gradeCounts.m6} ห้อง)</option>
               </select>
             </div>
           </div>
+
+          {/* Grade Quick Filter Tabs */}
+          <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-border/60">
+            <span className="text-[11px] font-medium text-muted-foreground mr-1">เลือกระดับชั้น:</span>
+            {[
+              { id: '', label: `ทั้งหมด (${gradeCounts.all})` },
+              { id: '4', label: `ม.4 (${gradeCounts.m4})` },
+              { id: '5', label: `ม.5 (${gradeCounts.m5})` },
+              { id: '6', label: `ม.6 (${gradeCounts.m6})` },
+            ].map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => {
+                  setSelectedGrade(tab.id)
+                  setCurrentPage(1)
+                }}
+                className={`px-3 py-1.5 rounded-lg text-xs font-semibold transition-all cursor-pointer ${
+                  selectedGrade === tab.id
+                    ? 'bg-brand-500 text-white shadow-xs'
+                    : 'bg-muted/60 text-muted-foreground hover:bg-muted hover:text-foreground'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
         </div>
 
-        {/* 45 Rooms Advisory Teachers Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        {/* 48 Rooms Advisory Teachers Grid */}
+        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-4 sm:gap-4.5">
           {paginatedRooms.map((room) => {
             const advs = advisorsByRoom[room.id] || []
             const adv1 = advs.find((a) => a.order === 1)
@@ -527,7 +571,7 @@ export default function AdvisorsManagementPage() {
               pageSize={pageSize}
               onPageChange={setCurrentPage}
               onPageSizeChange={setPageSize}
-              pageSizeOptions={[15, 30, 45]}
+              pageSizeOptions={[16, 32, 48]}
             />
           </div>
         )}

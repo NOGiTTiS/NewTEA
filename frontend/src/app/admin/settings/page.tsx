@@ -1,14 +1,26 @@
 'use client'
 
 import * as React from 'react'
+import { useRouter } from 'next/navigation'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { RoleGuard } from '@/components/role-guard'
 import { fetchApi, uploadApi } from '@/lib/api'
+import { useSession } from '@/lib/auth-client'
 import {
   DEFAULT_DAY_COLORS,
   resolveEffectiveThemeColor,
   applyThemeColors
 } from '@/components/dynamic-branding'
+import {
+  DEFAULT_SYSTEM_NAME,
+  DEFAULT_SYSTEM_DETAIL,
+  formatDocumentTitle
+} from '@/lib/branding-utils'
+import {
+  DEFAULT_BRAND_PRIMARY_HEX,
+  DEFAULT_DAY_COLORS as TOKEN_DAY_COLORS,
+  THEME_COLOR_PRESETS
+} from '@/lib/theme-tokens'
 import {
   AssessmentCriteriaConfig,
   DEFAULT_ASSESSMENT_CRITERIA,
@@ -46,6 +58,7 @@ type ActiveTab = 'general' | 'theme' | 'criteria'
 
 interface GeneralSettings {
   system_name: string
+  system_detail: string
   school_name: string
   school_address: string
   director_name: string
@@ -56,7 +69,8 @@ interface GeneralSettings {
 }
 
 const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
-  system_name: 'NewTEA - Triam Evaluation & Assessment',
+  system_name: DEFAULT_SYSTEM_NAME,
+  system_detail: DEFAULT_SYSTEM_DETAIL,
   school_name: 'โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ',
   school_address: 'ตำบลหัวรอ อำเภอเมืองพิษณุโลก จังหวัดพิษณุโลก',
   director_name: 'นายยงค์ยุทธ รุ่งแจ้ง',
@@ -66,20 +80,26 @@ const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
   site_favicon: ''
 }
 
-const COLOR_PRESETS = [
-  { name: 'ม่วงพระเกี้ยว (TUNorth)', hex: '#5f06c4' },
-  { name: 'น้ำเงินเตรียม', hex: '#1e40af' },
-  { name: 'ฟ้าสดใส', hex: '#0284c7' },
-  { name: 'เขียวมรกต', hex: '#059669' },
-  { name: 'ส้มสดใส', hex: '#ea580c' },
-  { name: 'ชมพูกุหลาบ', hex: '#ec4899' },
-  { name: 'แดงทับทิม', hex: '#dc2626' }
-]
-
 export default function AdminSettingsPage() {
-  const [activeTab, setActiveTab] = React.useState<ActiveTab>('general')
+  const router = useRouter()
+  const { data: session } = useSession()
+  const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
+  const isSuperAdmin = userRole === 'SUPER_ADMIN'
+  const canAccessSettings = isSuperAdmin || userRole === 'ADMIN'
+
+  const [activeTab, setActiveTab] = React.useState<ActiveTab>('criteria')
   const [isLoading, setIsLoading] = React.useState(true)
   const [isSaving, setIsSaving] = React.useState(false)
+
+  const [prevUserRole, setPrevUserRole] = React.useState(userRole)
+  if (prevUserRole !== userRole) {
+    setPrevUserRole(userRole)
+    if (userRole === 'SUPER_ADMIN') {
+      setActiveTab((prev) => (prev === 'criteria' ? 'general' : prev))
+    } else if (userRole === 'ADMIN') {
+      setActiveTab('criteria')
+    }
+  }
 
   // General settings state
   const [generalSettings, setGeneralSettings] = React.useState<GeneralSettings>(DEFAULT_GENERAL_SETTINGS)
@@ -88,15 +108,15 @@ export default function AdminSettingsPage() {
 
   // Theme settings state
   const [autoThemeEnabled, setAutoThemeEnabled] = React.useState(false)
-  const [primaryColor, setPrimaryColor] = React.useState('#5f06c4')
+  const [primaryColor, setPrimaryColor] = React.useState(DEFAULT_BRAND_PRIMARY_HEX)
   const [dayColors, setDayColors] = React.useState<Record<string, string>>({
-    theme_day_color_sun: '#dc2626',
-    theme_day_color_mon: '#eab308',
-    theme_day_color_tue: '#ec4899',
-    theme_day_color_wed: '#059669',
-    theme_day_color_thu: '#ea580c',
-    theme_day_color_fri: '#0284c7',
-    theme_day_color_sat: '#7c3aed'
+    theme_day_color_sun: TOKEN_DAY_COLORS[0].defaultHex,
+    theme_day_color_mon: TOKEN_DAY_COLORS[1].defaultHex,
+    theme_day_color_tue: TOKEN_DAY_COLORS[2].defaultHex,
+    theme_day_color_wed: TOKEN_DAY_COLORS[3].defaultHex,
+    theme_day_color_thu: TOKEN_DAY_COLORS[4].defaultHex,
+    theme_day_color_fri: TOKEN_DAY_COLORS[5].defaultHex,
+    theme_day_color_sat: TOKEN_DAY_COLORS[6].defaultHex
   })
 
   // Criteria settings state
@@ -110,55 +130,81 @@ export default function AdminSettingsPage() {
   const todayIndex = React.useMemo(() => new Date().getDay(), [])
   const todayConfig = DEFAULT_DAY_COLORS[todayIndex]
 
-  // Load all settings from backend
+  // Load settings from backend (ADMIN loads only assessment-criteria; SUPER_ADMIN loads all)
   const loadAllSettings = React.useCallback(async () => {
+    if (!canAccessSettings) return
     setIsLoading(true)
     try {
-      // 1. Fetch system settings
-      const settingsRes = await fetchApi<{ settings?: Record<string, string>, data?: Record<string, string> }>('/api/settings')
-      const s = settingsRes?.settings || settingsRes?.data || {}
+      if (isSuperAdmin) {
+        const [settingsRes, criteriaRes] = await Promise.all([
+          fetchApi<{ settings?: Record<string, string>, data?: Record<string, string> }>('/api/settings'),
+          fetchApi<{ criteria: AssessmentCriteriaConfig }>('/api/settings/assessment-criteria')
+        ])
+        const s = settingsRes?.settings || settingsRes?.data || {}
 
-      setGeneralSettings({
-        system_name: s.system_name || DEFAULT_GENERAL_SETTINGS.system_name,
-        school_name: s.school_name || DEFAULT_GENERAL_SETTINGS.school_name,
-        school_address: s.school_address || DEFAULT_GENERAL_SETTINGS.school_address,
-        director_name: s.director_name || DEFAULT_GENERAL_SETTINGS.director_name,
-        director_title: s.director_title || DEFAULT_GENERAL_SETTINGS.director_title,
-        site_copyright: s.site_copyright || DEFAULT_GENERAL_SETTINGS.site_copyright,
-        site_logo: s.site_logo || '',
-        site_favicon: s.site_favicon || ''
-      })
+        setGeneralSettings({
+          system_name: s.system_name || DEFAULT_GENERAL_SETTINGS.system_name,
+          system_detail: s.system_detail !== undefined ? s.system_detail : DEFAULT_GENERAL_SETTINGS.system_detail,
+          school_name: s.school_name || DEFAULT_GENERAL_SETTINGS.school_name,
+          school_address: s.school_address || DEFAULT_GENERAL_SETTINGS.school_address,
+          director_name: s.director_name || DEFAULT_GENERAL_SETTINGS.director_name,
+          director_title: s.director_title || DEFAULT_GENERAL_SETTINGS.director_title,
+          site_copyright: s.site_copyright || DEFAULT_GENERAL_SETTINGS.site_copyright,
+          site_logo: s.site_logo || '',
+          site_favicon: s.site_favicon || ''
+        })
 
-      setAutoThemeEnabled(s.theme_auto_color_enabled === 'true')
-      setPrimaryColor(s.theme_primary_color || '#5f06c4')
-      setDayColors({
-        theme_day_color_sun: s.theme_day_color_sun || DEFAULT_DAY_COLORS[0].defaultHex,
-        theme_day_color_mon: s.theme_day_color_mon || DEFAULT_DAY_COLORS[1].defaultHex,
-        theme_day_color_tue: s.theme_day_color_tue || DEFAULT_DAY_COLORS[2].defaultHex,
-        theme_day_color_wed: s.theme_day_color_wed || DEFAULT_DAY_COLORS[3].defaultHex,
-        theme_day_color_thu: s.theme_day_color_thu || DEFAULT_DAY_COLORS[4].defaultHex,
-        theme_day_color_fri: s.theme_day_color_fri || DEFAULT_DAY_COLORS[5].defaultHex,
-        theme_day_color_sat: s.theme_day_color_sat || DEFAULT_DAY_COLORS[6].defaultHex
-      })
+        setAutoThemeEnabled(s.theme_auto_color_enabled === 'true')
+        setPrimaryColor(s.theme_primary_color || DEFAULT_BRAND_PRIMARY_HEX)
+        setDayColors({
+          theme_day_color_sun: s.theme_day_color_sun || DEFAULT_DAY_COLORS[0].defaultHex,
+          theme_day_color_mon: s.theme_day_color_mon || DEFAULT_DAY_COLORS[1].defaultHex,
+          theme_day_color_tue: s.theme_day_color_tue || DEFAULT_DAY_COLORS[2].defaultHex,
+          theme_day_color_wed: s.theme_day_color_wed || DEFAULT_DAY_COLORS[3].defaultHex,
+          theme_day_color_thu: s.theme_day_color_thu || DEFAULT_DAY_COLORS[4].defaultHex,
+          theme_day_color_fri: s.theme_day_color_fri || DEFAULT_DAY_COLORS[5].defaultHex,
+          theme_day_color_sat: s.theme_day_color_sat || DEFAULT_DAY_COLORS[6].defaultHex
+        })
 
-      // 2. Fetch assessment criteria
-      const criteriaRes = await fetchApi<{ criteria: AssessmentCriteriaConfig }>('/api/settings/assessment-criteria')
-      if (criteriaRes?.criteria) {
-        setCriteriaConfig(criteriaRes.criteria)
+        if (criteriaRes?.criteria) {
+          setCriteriaConfig(criteriaRes.criteria)
+        }
+      } else {
+        const criteriaRes = await fetchApi<{ criteria: AssessmentCriteriaConfig }>('/api/settings/assessment-criteria')
+        if (criteriaRes?.criteria) {
+          setCriteriaConfig(criteriaRes.criteria)
+        }
       }
     } catch {
       toast.error('ไม่สามารถโหลดข้อมูลการตั้งค่าได้ ใช้ค่ามาตรฐานแทน')
     } finally {
       setIsLoading(false)
     }
-  }, [])
+  }, [canAccessSettings, isSuperAdmin])
 
   React.useEffect(() => {
-    loadAllSettings()
-  }, [loadAllSettings])
+    if (!canAccessSettings) return
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadAllSettings()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [canAccessSettings, loadAllSettings])
+
+  const isSafeAssetUrl = (url: string) => {
+    const trimmed = url.trim()
+    if (!trimmed) return true
+    return trimmed.startsWith('/uploads/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')
+  }
 
   // Save General Settings
   const handleSaveGeneral = async () => {
+    if (!isSafeAssetUrl(generalSettings.site_logo) || !isSafeAssetUrl(generalSettings.site_favicon)) {
+      toast.error('URL ของโลโก้และ Favicon ต้องขึ้นต้นด้วย /uploads/, https:// หรือ http:// เท่านั้น')
+      return
+    }
     setIsSaving(true)
     try {
       await fetchApi('/api/settings', {
@@ -166,6 +212,7 @@ export default function AdminSettingsPage() {
         body: JSON.stringify(generalSettings)
       })
       window.dispatchEvent(new CustomEvent('branding-updated'))
+      router.refresh()
       toast.success('บันทึกข้อมูลทั่วไปและสถานศึกษาเรียบร้อยแล้ว')
     } catch (err: unknown) {
       const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการบันทึก'
@@ -301,10 +348,14 @@ export default function AdminSettingsPage() {
   }, [autoThemeEnabled, todayConfig, dayColors, primaryColor])
 
   return (
-    <RoleGuard allowedRoles={['ADMIN']}>
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
         title="การตั้งค่าระบบ (System Settings)"
-        description="จัดการข้อมูลทั่วไป อัตลักษณ์สถานศึกษา ธีมสีประจำวันอัตโนมัติ และเกณฑ์ประเมิน 3 ด้าน"
+        description={
+          isSuperAdmin
+            ? 'จัดการข้อมูลทั่วไป อัตลักษณ์สถานศึกษา ธีมสีประจำวันอัตโนมัติ และเกณฑ์ประเมิน 3 ด้าน'
+            : 'จัดการเกณฑ์การประเมิน 3 ด้าน (คุณลักษณะฯ, การอ่านคิดวิเคราะห์และเขียน, สมรรถนะสำคัญ)'
+        }
         badge="ตั้งค่าระบบ"
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
@@ -323,33 +374,37 @@ export default function AdminSettingsPage() {
         <div className="space-y-6">
           {/* Navigation Tabs */}
           <div className="flex items-center gap-1.5 p-1 bg-muted/60 rounded-2xl border border-border overflow-x-auto">
-            <button
-              type="button"
-              onClick={() => setActiveTab('general')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                activeTab === 'general'
-                  ? 'bg-card text-foreground shadow-xs border border-border'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Building2 className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-              <span>1. ข้อมูลทั่วไปและสถานศึกษา</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setActiveTab('theme')}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
-                activeTab === 'theme'
-                  ? 'bg-card text-foreground shadow-xs border border-border'
-                  : 'text-muted-foreground hover:text-foreground'
-              }`}
-            >
-              <Palette className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-              <span>2. ธีมสี & Auto Theme ประจำวัน</span>
-              {autoThemeEnabled && (
-                <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
-              )}
-            </button>
+            {isSuperAdmin && (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('general')}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                    activeTab === 'general'
+                      ? 'bg-card text-foreground shadow-xs border border-border'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Building2 className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
+                  <span>1. ข้อมูลทั่วไปและสถานศึกษา</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setActiveTab('theme')}
+                  className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-bold transition-all shrink-0 cursor-pointer ${
+                    activeTab === 'theme'
+                      ? 'bg-card text-foreground shadow-xs border border-border'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  <Palette className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
+                  <span>2. ธีมสี & Auto Theme ประจำวัน</span>
+                  {autoThemeEnabled && (
+                    <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
+                  )}
+                </button>
+              </>
+            )}
             <button
               type="button"
               onClick={() => setActiveTab('criteria')}
@@ -360,7 +415,7 @@ export default function AdminSettingsPage() {
               }`}
             >
               <Sliders className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-              <span>3. เกณฑ์การประเมิน 3 ด้าน</span>
+              <span>{isSuperAdmin ? '3. เกณฑ์การประเมิน 3 ด้าน' : 'เกณฑ์การประเมิน 3 ด้าน'}</span>
             </button>
           </div>
 
@@ -372,9 +427,9 @@ export default function AdminSettingsPage() {
           ) : (
             <>
               {/* ========================================================= */}
-              {/* TAB 1: General & School Info                              */}
+              {/* TAB 1: General & School Info (SUPER_ADMIN only)           */}
               {/* ========================================================= */}
-              {activeTab === 'general' && (
+              {isSuperAdmin && activeTab === 'general' && (
                 <div className="space-y-6">
                   <div className="bg-card border border-border p-6 rounded-2xl shadow-xs space-y-6">
                     <div className="flex items-center justify-between border-b border-border pb-4">
@@ -406,6 +461,25 @@ export default function AdminSettingsPage() {
                           placeholder="NewTEA - Triam Evaluation & Assessment"
                         />
                         <p className="text-[10px] text-muted-foreground">แสดงผลบนแท็บเบราว์เซอร์และแถบชื่อระบบ</p>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <label className="text-xs font-bold text-foreground">รายละเอียดระบบ (System Detail)</label>
+                        <input
+                          type="text"
+                          value={generalSettings.system_detail}
+                          onChange={(e) => setGeneralSettings({ ...generalSettings, system_detail: e.target.value })}
+                          className="w-full px-3.5 py-2 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+                          placeholder={DEFAULT_SYSTEM_DETAIL}
+                        />
+                        <p className="text-[10px] text-muted-foreground">แสดงต่อท้าย Title บนแท็บเบราว์เซอร์และคำอธิบายเว็บ</p>
+                      </div>
+
+                      <div className="md:col-span-2 rounded-xl border border-border/80 bg-muted/30 px-3.5 py-2.5 flex flex-wrap items-center justify-between gap-2">
+                        <span className="text-[11px] font-semibold text-muted-foreground">ตัวอย่าง Title แท็บเบราว์เซอร์:</span>
+                        <span className="text-xs font-bold text-foreground truncate">
+                          {formatDocumentTitle(generalSettings.system_name, generalSettings.system_detail)}
+                        </span>
                       </div>
 
                       <div className="space-y-1.5">
@@ -510,7 +584,7 @@ export default function AdminSettingsPage() {
                         {/* Preview Box */}
                         <div className="flex items-center gap-4 p-3 rounded-xl bg-background border border-border">
                           <div className="w-16 h-16 rounded-xl border border-border flex items-center justify-center overflow-hidden bg-muted/40 shrink-0">
-                            {generalSettings.site_logo ? (
+                            {generalSettings.site_logo && isSafeAssetUrl(generalSettings.site_logo) ? (
                               <img
                                 src={generalSettings.site_logo}
                                 alt="Logo Preview"
@@ -526,7 +600,9 @@ export default function AdminSettingsPage() {
                           <div className="space-y-1 text-xs">
                             <p className="font-semibold text-foreground">การแสดงผล: หัวเมนูหลัก & หน้า Login</p>
                             <p className="text-[11px] text-muted-foreground">
-                              {generalSettings.site_logo ? 'กำลังใช้โลโก้ที่กำหนดเอง' : 'กำลังใช้ไอคอนมาตรฐานระบบ NewTEA'}
+                              {generalSettings.site_logo
+                                ? 'กำลังใช้โลโก้ที่กำหนดเอง'
+                                : `กำลังใช้ไอคอนมาตรฐานระบบ ${generalSettings.system_name ? generalSettings.system_name.split(' - ')[0] : 'NewTEA'}`}
                             </p>
                           </div>
                         </div>
@@ -540,7 +616,7 @@ export default function AdminSettingsPage() {
                               <input
                                 type="file"
                                 className="hidden"
-                                accept="image/png,image/jpeg,image/svg+xml,image/webp"
+                                accept="image/png,image/jpeg,image/webp,image/gif"
                                 disabled={isUploadingLogo}
                                 onChange={(e) => handleUploadBranding(e, 'logo')}
                               />
@@ -562,7 +638,7 @@ export default function AdminSettingsPage() {
                           </div>
 
                           <p className="text-[10px] text-muted-foreground">
-                            รองรับไฟล์ PNG, SVG, WEBP, JPG (แนะนำไฟล์โปร่งใส ขนาดไม่เกิน 5MB)
+                            รองรับไฟล์ PNG, WEBP, JPG, GIF (แนะนำไฟล์โปร่งใส ขนาดไม่เกิน 5MB)
                           </p>
                         </div>
                       </div>
@@ -591,7 +667,7 @@ export default function AdminSettingsPage() {
                           <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">จำลองการแสดงผลบนแท็บเบราว์เซอร์</p>
                           <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/60 rounded-lg border border-border max-w-xs shadow-xs">
                             <div className="w-4 h-4 rounded shrink-0 flex items-center justify-center overflow-hidden">
-                              {generalSettings.site_favicon ? (
+                              {generalSettings.site_favicon && isSafeAssetUrl(generalSettings.site_favicon) ? (
                                 <img
                                   src={generalSettings.site_favicon}
                                   alt="Favicon Preview"
@@ -616,7 +692,7 @@ export default function AdminSettingsPage() {
                               <input
                                 type="file"
                                 className="hidden"
-                                accept="image/x-icon,image/png,image/svg+xml,image/vnd.microsoft.icon,image/webp"
+                                accept="image/x-icon,image/png,image/vnd.microsoft.icon,image/webp,image/gif"
                                 disabled={isUploadingFavicon}
                                 onChange={(e) => handleUploadBranding(e, 'favicon')}
                               />
@@ -638,7 +714,7 @@ export default function AdminSettingsPage() {
                           </div>
 
                           <p className="text-[10px] text-muted-foreground">
-                            รองรับไฟล์ .ico, .png, .svg (แนะนำขนาด 32×32 หรือ 64×64 พิกเซล)
+                            รองรับไฟล์ .ico, .png, .webp (แนะนำขนาด 32×32 หรือ 64×64 พิกเซล)
                           </p>
                         </div>
                       </div>
@@ -650,7 +726,7 @@ export default function AdminSettingsPage() {
               {/* ========================================================= */}
               {/* TAB 2: Theme & Auto Theme by Day                          */}
               {/* ========================================================= */}
-              {activeTab === 'theme' && (
+              {isSuperAdmin && activeTab === 'theme' && (
                 <div className="space-y-6">
                   {/* Auto Theme Switch Banner */}
                   <div className="bg-card border border-border p-6 rounded-2xl shadow-xs space-y-6">
@@ -845,10 +921,10 @@ export default function AdminSettingsPage() {
                               onChange={(e) => setPrimaryColor(e.target.value)}
                               maxLength={7}
                               className="px-3 py-1.5 text-xs font-mono font-bold rounded-xl bg-background border border-border text-foreground uppercase"
-                              placeholder="#5F06C4"
+                              placeholder={DEFAULT_BRAND_PRIMARY_HEX.toUpperCase()}
                             />
                             <p className="text-[10px] text-muted-foreground">
-                              สีหลักเริ่มต้นคือ #5f06c4 (ม่วงพระเกี้ยว โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ)
+                              สีหลักเริ่มต้นคือ {DEFAULT_BRAND_PRIMARY_HEX} (ม่วงพระเกี้ยว โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ)
                             </p>
                           </div>
                         </div>
@@ -859,7 +935,7 @@ export default function AdminSettingsPage() {
                             จานสียอดนิยม (Color Presets):
                           </label>
                           <div className="flex items-center gap-2 flex-wrap">
-                            {COLOR_PRESETS.map((p) => {
+                            {THEME_COLOR_PRESETS.map((p) => {
                               const isSelected = primaryColor.toLowerCase() === p.hex.toLowerCase()
                               return (
                                 <button

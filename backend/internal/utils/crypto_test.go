@@ -5,34 +5,47 @@ import (
 	"testing"
 )
 
-func TestHashPassword(t *testing.T) {
-	password := "Admin@2026"
-	hash, err := HashPassword(password)
+func TestGenerateRandomPassword(t *testing.T) {
+	pw, err := GenerateRandomPassword(12)
 	if err != nil {
-		t.Fatalf("expected no error, got %v", err)
+		t.Fatalf("unexpected error: %v", err)
+	}
+	if len(pw) != 12 {
+		t.Fatalf("expected length 12, got %d", len(pw))
 	}
 
-	parts := strings.Split(hash, ":")
-	if len(parts) != 2 {
-		t.Fatalf("expected hash in format salt:key, got %s", hash)
+	var hasUpper, hasLower, hasDigit bool
+	for _, r := range pw {
+		switch {
+		case r >= 'A' && r <= 'Z':
+			hasUpper = true
+		case r >= 'a' && r <= 'z':
+			hasLower = true
+		case r >= '0' && r <= '9':
+			hasDigit = true
+		}
+	}
+	if !hasUpper || !hasLower || !hasDigit {
+		t.Fatalf("expected uppercase, lowercase, and digit in generated password %q", pw)
 	}
 
-	salt := parts[0]
-	key := parts[1]
-
-	// Salt should be 16 bytes hex = 32 chars
-	if len(salt) != 32 {
-		t.Errorf("expected salt length 32, got %d", len(salt))
+	pw2, err := GenerateRandomPassword(12)
+	if err != nil {
+		t.Fatalf("unexpected error on second call: %v", err)
+	}
+	if pw == pw2 {
+		t.Fatalf("expected two calls to produce distinct passwords")
 	}
 
-	// Key should be 64 bytes hex = 128 chars
-	if len(key) != 128 {
-		t.Errorf("expected key length 128, got %d", len(key))
+	// Minimum length enforcement
+	pwMin, err := GenerateRandomPassword(4)
+	if err != nil {
+		t.Fatalf("unexpected error for short length: %v", err)
 	}
-
-	// Empty password should error
-	_, err = HashPassword("")
-	if err == nil {
-		t.Errorf("expected error for empty password, got nil")
+	if len(pwMin) != 12 {
+		t.Fatalf("expected minimum length 12, got %d", len(pwMin))
+	}
+	if strings.ContainsAny(pwMin, " \t\n") {
+		t.Fatalf("generated password should not contain whitespace: %q", pwMin)
 	}
 }

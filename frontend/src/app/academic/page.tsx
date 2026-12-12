@@ -3,10 +3,12 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { fetchApi } from '@/lib/api'
+import { DEPARTMENTS } from '@/lib/constants'
 import { RoleGuard } from '@/components/role-guard'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
+import { normalizeAcademicCourse, toSafeArray, toSafeNumber } from '@/lib/academic-utils'
 import { useSession } from '@/lib/auth-client'
 import {
   FileSpreadsheet,
@@ -16,7 +18,6 @@ import {
   AlertCircle,
   Clock,
   BookOpen,
-  Users,
   Eye,
   CheckSquare,
   Sparkles,
@@ -24,16 +25,26 @@ import {
   Building,
   Calendar,
   X,
-  MessageSquare,
   AlertTriangle,
   RotateCcw,
   Send,
-  Layers,
   GraduationCap,
   Bell,
-  Unlock
+  Unlock,
+  TrendingUp,
+  FileText
 } from 'lucide-react'
 import { toast } from 'sonner'
+import { AcademicPerformanceTab } from './components/academic-performance-tab'
+import { AcademicAtRiskTab } from './components/academic-at-risk-tab'
+import { AcademicComplianceTab } from './components/academic-compliance-tab'
+import { AcademicExecutiveBriefingModal } from './components/academic-executive-briefing-modal'
+import type { ComponentProps } from 'react'
+
+type ExecutiveBriefingProps = ComponentProps<typeof AcademicExecutiveBriefingModal>
+type PerfSummary = NonNullable<ExecutiveBriefingProps['performanceData']>
+type AtRiskSummary = NonNullable<ExecutiveBriefingProps['atRiskData']>
+type ComplianceSummary = NonNullable<ExecutiveBriefingProps['complianceData']>
 
 interface AcademicTerm {
   id: string
@@ -92,28 +103,32 @@ interface AcademicStats {
   unlockRequestedCount: number
 }
 
-const DEPARTMENTS = [
-  'กลุ่มสาระการเรียนรู้ภาษาไทย',
-  'กลุ่มสาระการเรียนรู้คณิตศาสตร์',
-  'กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี',
-  'กลุ่มสาระการเรียนรู้สังคมศึกษา ศาสนา และวัฒนธรรม',
-  'กลุ่มสาระการเรียนรู้สุขศึกษาและพลศึกษา',
-  'กลุ่มสาระการเรียนรู้ศิลปะ',
-  'กลุ่มสาระการเรียนรู้การงานอาชีพ',
-  'กลุ่มสาระการเรียนรู้ภาษาต่างประเทศ',
-  'กิจกรรมพัฒนาผู้เรียน'
-]
-
 const ROUND_NAMES: Record<number, string> = {
   1: 'ระยะที่ 1 (ก่อนกลางภาค)',
   2: 'ระยะที่ 2 (กลางภาค)',
   3: 'ระยะที่ 3 (หลังกลางภาค/ปลายภาค)'
 }
 
+const DEFAULT_ACADEMIC_STATS: AcademicStats = {
+  totalCourses: 0,
+  round1Submitted: 0,
+  round1Approved: 0,
+  round1Revise: 0,
+  round2Submitted: 0,
+  round2Approved: 0,
+  round2Revise: 0,
+  round3Submitted: 0,
+  round3Approved: 0,
+  round3Revise: 0,
+  sgsTransferredCount: 0,
+  unlockRequestedCount: 0
+}
+
 export default function AcademicOverviewPage() {
   const { data: session } = useSession()
   const user = session?.user as { role?: string; department?: string; name?: string } | undefined
   const userRole = (user?.role || '').toUpperCase()
+  const canAccessAcademic = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN' || userRole === 'ACADEMIC'
 
   const [terms, setTerms] = React.useState<AcademicTerm[]>([])
   const [selectedTermId, setSelectedTermId] = React.useState<string>('')
@@ -123,20 +138,7 @@ export default function AcademicOverviewPage() {
   const [searchQuery, setSearchQuery] = React.useState('')
 
   const [courses, setCourses] = React.useState<AcademicOverviewCourse[]>([])
-  const [stats, setStats] = React.useState<AcademicStats>({
-    totalCourses: 0,
-    round1Submitted: 0,
-    round1Approved: 0,
-    round1Revise: 0,
-    round2Submitted: 0,
-    round2Approved: 0,
-    round2Revise: 0,
-    round3Submitted: 0,
-    round3Approved: 0,
-    round3Revise: 0,
-    sgsTransferredCount: 0,
-    unlockRequestedCount: 0
-  })
+  const [stats, setStats] = React.useState<AcademicStats>(DEFAULT_ACADEMIC_STATS)
 
   const [isLoading, setIsLoading] = React.useState(true)
   const [isRefreshing, setIsRefreshing] = React.useState(false)
@@ -154,18 +156,51 @@ export default function AcademicOverviewPage() {
   const [reviewComment, setReviewComment] = React.useState('')
   const [isSubmittingReview, setIsSubmittingReview] = React.useState(false)
 
+  // Active Sub-Tab
+  type ActiveTab = 'TEA68' | 'PERFORMANCE' | 'AT_RISK' | 'COMPLIANCE'
+  const [activeTab, setActiveTab] = React.useState<ActiveTab>('TEA68')
+
+  // Executive Briefing Modal State
+  const [briefingModalOpen, setBriefingModalOpen] = React.useState(false)
+  const [perfSummary, setPerfSummary] = React.useState<PerfSummary | null>(null)
+  const [atRiskSummary, setAtRiskSummary] = React.useState<AtRiskSummary | null>(null)
+  const [complianceSummary, setComplianceSummary] = React.useState<ComplianceSummary | null>(null)
+  const [isLoadingBriefing, setIsLoadingBriefing] = React.useState(false)
+
+  const selectedTerm = terms.find((t) => t.id === selectedTermId)
+
+  const handleOpenBriefing = async () => {
+    if (!selectedTermId) return
+    setIsLoadingBriefing(true)
+    setBriefingModalOpen(true)
+    try {
+      const [perf, atRisk, comp] = await Promise.all([
+        fetchApi<PerfSummary>(`/api/academic/reports/performance?termId=${selectedTermId}`),
+        fetchApi<AtRiskSummary>(`/api/academic/reports/at-risk?termId=${selectedTermId}`),
+        fetchApi<ComplianceSummary>(`/api/academic/reports/compliance?termId=${selectedTermId}`)
+      ])
+      setPerfSummary(perf)
+      setAtRiskSummary(atRisk)
+      setComplianceSummary(comp)
+    } catch (err: unknown) {
+      const msg = err instanceof Error ? err.message : 'ไม่สามารถโหลดข้อมูลสรุปผู้บริหารได้'
+      toast.error(msg)
+    } finally {
+      setIsLoadingBriefing(false)
+    }
+  }
+
   // Load Terms
   const loadTerms = React.useCallback(async () => {
     try {
       const data = await fetchApi<{ terms: AcademicTerm[] }>('/api/terms')
-      if (data && data.terms) {
-        setTerms(data.terms)
-        const active = data.terms.find((t) => t.isActive)
-        if (active) {
-          setSelectedTermId(active.id)
-        } else if (data.terms.length > 0) {
-          setSelectedTermId(data.terms[0].id)
-        }
+      const termList = toSafeArray(data?.terms)
+      setTerms(termList)
+      const active = termList.find((t) => t.isActive)
+      if (active) {
+        setSelectedTermId(active.id)
+      } else if (termList.length > 0) {
+        setSelectedTermId(termList[0].id)
       }
     } catch {
       toast.error('ไม่สามารถโหลดข้อมูลภาคเรียนได้')
@@ -173,7 +208,7 @@ export default function AcademicOverviewPage() {
   }, [])
 
   // Load Academic Overview
-  const loadOverview = React.useCallback(async () => {
+  const loadOverview = React.useCallback(async (signal?: AbortSignal) => {
     setIsLoading(true)
     try {
       const queryParams = new URLSearchParams()
@@ -187,30 +222,47 @@ export default function AcademicOverviewPage() {
         total: number
         courses: AcademicOverviewCourse[]
         stats: AcademicStats
-      }>(`/api/academic/overview?${queryParams.toString()}`)
+      }>(`/api/academic/overview?${queryParams.toString()}`, { signal })
 
-      setCourses(res.courses || [])
-      if (res.stats) {
-        setStats(res.stats)
+      setCourses(
+        toSafeArray(res?.courses).map((c) => normalizeAcademicCourse(c) as AcademicOverviewCourse)
+      )
+      if (res?.stats) {
+        setStats({ ...DEFAULT_ACADEMIC_STATS, ...res.stats })
+      } else {
+        setStats(DEFAULT_ACADEMIC_STATS)
       }
     } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
       const msg = err instanceof Error ? err.message : 'เกิดข้อผิดพลาดในการโหลดข้อมูลภาพรวมวิชาการ'
       toast.error(msg)
     } finally {
-      setIsLoading(false)
-      setIsRefreshing(false)
+      if (!signal?.aborted) {
+        setIsLoading(false)
+        setIsRefreshing(false)
+      }
     }
   }, [selectedTermId, selectedDept, selectedGrade, statusFilter])
 
   React.useEffect(() => {
-    loadTerms()
-  }, [loadTerms])
+    if (!canAccessAcademic) return
+    let cancelled = false
+    Promise.resolve().then(() => {
+      if (!cancelled) void loadTerms()
+    })
+    return () => {
+      cancelled = true
+    }
+  }, [canAccessAcademic, loadTerms])
 
   React.useEffect(() => {
-    if (selectedTermId) {
-      loadOverview()
-    }
-  }, [selectedTermId, selectedDept, selectedGrade, statusFilter, loadOverview])
+    if (!canAccessAcademic || !selectedTermId || activeTab !== 'TEA68') return
+    const controller = new AbortController()
+    Promise.resolve().then(() => {
+      if (!controller.signal.aborted) void loadOverview(controller.signal)
+    })
+    return () => controller.abort()
+  }, [canAccessAcademic, selectedTermId, activeTab, loadOverview])
 
   const handleRefresh = () => {
     setIsRefreshing(true)
@@ -222,11 +274,11 @@ export default function AcademicOverviewPage() {
     if (!searchQuery.trim()) return courses
     const q = searchQuery.toLowerCase().trim()
     return courses.filter((item) => {
-      const codeMatch = item.courseCode.toLowerCase().includes(q)
-      const nameMatch = item.courseName.toLowerCase().includes(q)
-      const teacherMatch = item.primaryTeacher.toLowerCase().includes(q) ||
-        item.teachers.some((t) => t.toLowerCase().includes(q))
-      const deptMatch = item.department.toLowerCase().includes(q)
+      const codeMatch = (item.courseCode || '').toLowerCase().includes(q)
+      const nameMatch = (item.courseName || '').toLowerCase().includes(q)
+      const teacherMatch = (item.primaryTeacher || '').toLowerCase().includes(q) ||
+        toSafeArray(item.teachers).some((t) => (t || '').toLowerCase().includes(q))
+      const deptMatch = (item.department || '').toLowerCase().includes(q)
       return codeMatch || nameMatch || teacherMatch || deptMatch
     })
   }, [courses, searchQuery])
@@ -238,9 +290,12 @@ export default function AcademicOverviewPage() {
   }, [filteredCourses, currentPage, pageSize])
 
   // Reset page on filter change
-  React.useEffect(() => {
+  const filterKey = `${searchQuery}|${selectedDept}|${selectedGrade}|${statusFilter}|${selectedTermId}|${pageSize}`
+  const [prevFilterKey, setPrevFilterKey] = React.useState(filterKey)
+  if (prevFilterKey !== filterKey) {
+    setPrevFilterKey(filterKey)
     setCurrentPage(1)
-  }, [searchQuery, selectedDept, selectedGrade, statusFilter, selectedTermId, pageSize])
+  }
 
   // Toggle SGS Transferred Status
   const handleToggleSGS = async (courseId: string, currentStatus: boolean) => {
@@ -261,7 +316,7 @@ export default function AcademicOverviewPage() {
       setCourses((prev) =>
         prev.map((c) => {
           if (c.id === courseId) {
-            const updatedVers = c.verifications.map((v) =>
+            const updatedVers = toSafeArray(c.verifications).map((v) =>
               v.round === 3 ? { ...v, sgsTransferred: newStatus } : v
             )
             return { ...c, verifications: updatedVers }
@@ -289,7 +344,7 @@ export default function AcademicOverviewPage() {
     setSelectedCourse(courseItem)
     setSelectedRound(defaultRound)
 
-    const existingVer = courseItem.verifications.find((v) => v.round === defaultRound)
+    const existingVer = toSafeArray(courseItem.verifications).find((v) => v.round === defaultRound)
     if (existingVer && existingVer.academicStatus === 'REVISE') {
       setReviewStatus('REVISE')
       setReviewComment(existingVer.academicComment || '')
@@ -307,7 +362,7 @@ export default function AcademicOverviewPage() {
   const handleModalRoundChange = (round: number) => {
     setSelectedRound(round)
     if (!selectedCourse) return
-    const existingVer = selectedCourse.verifications.find((v) => v.round === round)
+    const existingVer = toSafeArray(selectedCourse.verifications).find((v) => v.round === round)
     if (existingVer && existingVer.academicStatus === 'REVISE') {
       setReviewStatus('REVISE')
       setReviewComment(existingVer.academicComment || '')
@@ -400,7 +455,7 @@ export default function AcademicOverviewPage() {
   }
 
   // Render Status Badge for a round
-  const renderRoundCell = (ver?: VerificationRound, roundNum = 1, onReviewClick?: () => void) => {
+  const renderRoundCell = (ver?: VerificationRound, onReviewClick?: () => void) => {
     if (!ver) {
       return (
         <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-medium bg-muted text-muted-foreground border border-border">
@@ -487,21 +542,33 @@ export default function AcademicOverviewPage() {
     )
   }
 
-  const sgsPercentage = stats.totalCourses > 0
-    ? Math.round((stats.sgsTransferredCount / stats.totalCourses) * 100)
+  const totalCoursesCount = toSafeNumber(stats.totalCourses)
+  const sgsTransferredCount = toSafeNumber(stats.sgsTransferredCount)
+  const sgsPercentage = totalCoursesCount > 0
+    ? Math.round((sgsTransferredCount / totalCoursesCount) * 100)
     : 0
 
   return (
-    <RoleGuard allowedRoles={['ACADEMIC', 'ADMIN']}>
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC']}>
       <DashboardShell
-        title="ติดตามภาพรวมวิชาการ (TEA68)"
-        description="รายงานติดตามสถานะการส่งตรวจและตัดเกรดทั้งโรงเรียน 3 ระยะ พร้อมบันทึกส่งเข้า SGS แบบเรียลไทม์"
+        title="ศูนย์ข้อมูลวิชาการและรายงานผู้บริหาร"
+        description="ติดตามการส่งผลการเรียน 3 ระยะ สถิติผลสัมฤทธิ์ทางการเรียน กลุ่มเฝ้าระวัง และรายงานเสนอผู้บริหาร"
         badge={`${stats.totalCourses} วิชา`}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
               type="button"
-              onClick={loadOverview}
+              onClick={handleOpenBriefing}
+              disabled={isLoadingBriefing}
+              className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold transition-all shadow-sm cursor-pointer shrink-0"
+              title="เปิดรายงานสรุปผู้บริหารและสั่งพิมพ์ A4"
+            >
+              <FileText className="w-3.5 h-3.5" />
+              <span>{isLoadingBriefing ? 'กำลังเตรียมเอกสาร...' : 'พิมพ์สรุปผู้บริหาร (A4)'}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => loadOverview()}
               disabled={isLoading}
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0"
               title="รีเฟรชข้อมูล"
@@ -513,7 +580,125 @@ export default function AcademicOverviewPage() {
         }
       >
         <div className="space-y-6">
-          {/* Top KPI Cards (TEA68 Overview) */}
+          {/* Main Navigation Sub-Tabs */}
+          <div className="flex items-center gap-1.5 p-1 bg-muted/60 rounded-2xl border border-border overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => setActiveTab('TEA68')}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'TEA68'
+                  ? 'bg-card text-brand-600 dark:text-brand-400 shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
+              }`}
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>TEA68 Grid (ติดตามส่งตรวจ)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('PERFORMANCE')}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'PERFORMANCE'
+                  ? 'bg-card text-brand-600 dark:text-brand-400 shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
+              }`}
+            >
+              <TrendingUp className="w-3.5 h-3.5" />
+              <span>สถิติผลสัมฤทธิ์ (Grade Analytics)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('AT_RISK')}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'AT_RISK'
+                  ? 'bg-card text-brand-600 dark:text-brand-400 shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
+              }`}
+            >
+              <AlertTriangle className="w-3.5 h-3.5" />
+              <span>นักเรียนเฝ้าระวัง (0/ร/มส)</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveTab('COMPLIANCE')}
+              className={`flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap cursor-pointer ${
+                activeTab === 'COMPLIANCE'
+                  ? 'bg-card text-brand-600 dark:text-brand-400 shadow-xs'
+                  : 'text-muted-foreground hover:text-foreground hover:bg-card/40'
+              }`}
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>ติดตามครูค้างส่ง (Compliance)</span>
+            </button>
+          </div>
+
+          {/* Global Term, Department, Grade Filter Bar (When not on TEA68 tab) */}
+          {activeTab !== 'TEA68' && (
+            <div className="rounded-2xl border border-border bg-card p-3 sm:p-4 shadow-sm flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2.5">
+                {/* Term Selector */}
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/50 px-2.5 py-1.5 rounded-xl border border-border">
+                  <Calendar className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400 shrink-0" />
+                  <span className="font-medium">ภาคเรียน:</span>
+                  <select
+                    value={selectedTermId}
+                    onChange={(e) => setSelectedTermId(e.target.value)}
+                    className="bg-transparent text-foreground font-semibold focus:outline-none cursor-pointer"
+                  >
+                    {terms.map((t) => (
+                      <option key={t.id} value={t.id}>
+                        {t.semester}/{t.year} {t.isActive ? '(ปัจจุบัน)' : ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Department Selector */}
+                <div className="flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/50 px-2.5 py-1.5 rounded-xl border border-border">
+                  <Building className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400 shrink-0" />
+                  <span className="font-medium">กลุ่มสาระฯ:</span>
+                  <select
+                    value={selectedDept}
+                    onChange={(e) => setSelectedDept(e.target.value)}
+                    className="bg-transparent text-foreground font-semibold focus:outline-none cursor-pointer max-w-[180px] truncate"
+                  >
+                    <option value="ALL">ทุกกลุ่มสาระฯ</option>
+                    {DEPARTMENTS.map((dept) => (
+                      <option key={dept} value={dept}>
+                        {dept}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                {/* Grade Level Selector (for Performance & At-Risk) */}
+                {activeTab !== 'COMPLIANCE' && (
+                  <div className="flex items-center gap-1.5 text-xs text-muted-foreground bg-muted/50 px-2.5 py-1.5 rounded-xl border border-border">
+                    <GraduationCap className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400 shrink-0" />
+                    <span className="font-medium">ระดับชั้น:</span>
+                    <select
+                      value={selectedGrade}
+                      onChange={(e) => setSelectedGrade(e.target.value)}
+                      className="bg-transparent text-foreground font-semibold focus:outline-none cursor-pointer"
+                    >
+                      <option value="ALL">ทุกระดับชั้น</option>
+                      <option value="4">มัธยมศึกษาปีที่ 4 (4.1 - 4.16)</option>
+                      <option value="5">มัธยมศึกษาปีที่ 5 (5.1 - 5.16)</option>
+                      <option value="6">มัธยมศึกษาปีที่ 6 (6.1 - 6.16)</option>
+                    </select>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* View 1: TEA68 Grid Tab */}
+          {activeTab === 'TEA68' && (
+            <>
+              {/* Top KPI Cards (TEA68 Overview) */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
             {/* Total Courses */}
             <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
@@ -528,7 +713,7 @@ export default function AcademicOverviewPage() {
                 <span className="text-xs text-muted-foreground">วิชา</span>
               </div>
               <p className="mt-1 text-[11px] text-muted-foreground">
-                ม.4 - ม.6 ทั้งหมด 45 ห้อง
+                ม.4 - ม.6 ทั้งหมด 48 ห้อง (ระดับชั้นละ 16 ห้อง)
               </p>
               {stats.unlockRequestedCount > 0 && (
                 <div className="mt-1.5 inline-flex items-center gap-1 px-2.5 py-1 rounded-xl text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse">
@@ -664,9 +849,9 @@ export default function AcademicOverviewPage() {
                     className="bg-transparent text-foreground font-semibold focus:outline-none cursor-pointer"
                   >
                     <option value="ALL">ทุกระดับชั้น</option>
-                    <option value="4">มัธยมศึกษาปีที่ 4 (4.1 - 4.15)</option>
-                    <option value="5">มัธยมศึกษาปีที่ 5 (5.1 - 5.15)</option>
-                    <option value="6">มัธยมศึกษาปีที่ 6 (6.1 - 6.15)</option>
+                    <option value="4">มัธยมศึกษาปีที่ 4 (4.1 - 4.16)</option>
+                    <option value="5">มัธยมศึกษาปีที่ 5 (5.1 - 5.16)</option>
+                    <option value="6">มัธยมศึกษาปีที่ 6 (6.1 - 6.16)</option>
                   </select>
                 </div>
 
@@ -768,9 +953,12 @@ export default function AcademicOverviewPage() {
                   </thead>
                   <tbody className="divide-y divide-border">
                     {paginatedCourses.map((item, idx) => {
-                      const v1 = item.verifications.find((v) => v.round === 1)
-                      const v2 = item.verifications.find((v) => v.round === 2)
-                      const v3 = item.verifications.find((v) => v.round === 3)
+                      const verifications = toSafeArray(item.verifications)
+                      const rooms = toSafeArray(item.rooms)
+                      const teachers = toSafeArray(item.teachers)
+                      const v1 = verifications.find((v) => v.round === 1)
+                      const v2 = verifications.find((v) => v.round === 2)
+                      const v3 = verifications.find((v) => v.round === 3)
                       const rowIndex = (currentPage - 1) * pageSize + idx + 1
                       const isSgsDone = v3?.sgsTransferred || false
                       const isTogglingThis = togglingSgsId === item.id
@@ -800,7 +988,7 @@ export default function AcademicOverviewPage() {
 
                           <td className="py-3 px-3 text-muted-foreground">
                             <span className="truncate max-w-[130px] block" title={item.department}>
-                              {item.department.replace('กลุ่มสาระการเรียนรู้', '')}
+                              {(item.department || '').replace('กลุ่มสาระการเรียนรู้', '')}
                             </span>
                           </td>
 
@@ -808,16 +996,16 @@ export default function AcademicOverviewPage() {
                             <div className="font-medium text-foreground truncate max-w-[140px]" title={item.primaryTeacher}>
                               {item.primaryTeacher || 'ไม่ระบุผู้สอน'}
                             </div>
-                            {item.teachers.length > 1 && (
+                            {teachers.length > 1 && (
                               <div className="text-[10px] text-muted-foreground">
-                                + ร่วมสอน {item.teachers.length - 1} ท่าน
+                                + ร่วมสอน {teachers.length - 1} ท่าน
                               </div>
                             )}
                           </td>
 
                           <td className="py-3 px-3">
                             <div className="flex flex-wrap gap-1 max-w-[120px]">
-                              {item.rooms.slice(0, 2).map((r) => (
+                              {rooms.slice(0, 2).map((r) => (
                                 <span
                                   key={r}
                                   className="px-1 py-0.2 rounded text-[10px] font-mono bg-muted text-muted-foreground"
@@ -825,30 +1013,30 @@ export default function AcademicOverviewPage() {
                                   {r}
                                 </span>
                               ))}
-                              {item.rooms.length > 2 && (
+                              {rooms.length > 2 && (
                                 <span className="px-1 py-0.2 rounded text-[10px] bg-muted text-muted-foreground">
-                                  +{item.rooms.length - 2}
+                                  +{rooms.length - 2}
                                 </span>
                               )}
                               <span className="text-muted-foreground text-[10px] ml-0.5">
-                                ({item.enrolledCount})
+                                ({toSafeNumber(item.enrolledCount)})
                               </span>
                             </div>
                           </td>
 
                           {/* Round 1 */}
                           <td className="py-3 px-3 text-center">
-                            {renderRoundCell(v1, 1, () => openReviewModal(item, 1))}
+                            {renderRoundCell(v1, () => openReviewModal(item, 1))}
                           </td>
 
                           {/* Round 2 */}
                           <td className="py-3 px-3 text-center">
-                            {renderRoundCell(v2, 2, () => openReviewModal(item, 2))}
+                            {renderRoundCell(v2, () => openReviewModal(item, 2))}
                           </td>
 
                           {/* Round 3 */}
                           <td className="py-3 px-3 text-center">
-                            {renderRoundCell(v3, 3, () => openReviewModal(item, 3))}
+                            {renderRoundCell(v3, () => openReviewModal(item, 3))}
                           </td>
 
                           {/* SGS Transferred Checkbox / Toggle */}
@@ -926,6 +1114,34 @@ export default function AcademicOverviewPage() {
               </div>
             )}
           </div>
+            </>
+          )}
+
+          {/* View 2: Performance & Grade Analytics Tab */}
+          {activeTab === 'PERFORMANCE' && (
+            <AcademicPerformanceTab
+              termId={selectedTermId}
+              selectedDept={selectedDept}
+              selectedGrade={selectedGrade}
+            />
+          )}
+
+          {/* View 3: At-Risk Students Tab */}
+          {activeTab === 'AT_RISK' && (
+            <AcademicAtRiskTab
+              termId={selectedTermId}
+              selectedDept={selectedDept}
+              selectedGrade={selectedGrade}
+            />
+          )}
+
+          {/* View 4: Teacher Compliance Tab */}
+          {activeTab === 'COMPLIANCE' && (
+            <AcademicComplianceTab
+              termId={selectedTermId}
+              selectedDept={selectedDept}
+            />
+          )}
         </div>
 
         {/* Academic Review Modal */}
@@ -980,7 +1196,7 @@ export default function AcademicOverviewPage() {
                   </label>
                   <div className="grid grid-cols-3 gap-2 p-1 rounded-2xl bg-muted border border-border">
                     {[1, 2, 3].map((r) => {
-                      const ver = selectedCourse.verifications.find((v) => v.round === r)
+                      const ver = toSafeArray(selectedCourse.verifications).find((v) => v.round === r)
                       const isSelected = selectedRound === r
                       return (
                         <button
@@ -1017,7 +1233,7 @@ export default function AcademicOverviewPage() {
 
                 {/* Status Summary for Selected Round */}
                 {(() => {
-                  const currentVer = selectedCourse.verifications.find((v) => v.round === selectedRound)
+                  const currentVer = toSafeArray(selectedCourse.verifications).find((v) => v.round === selectedRound)
                   return (
                     <>
                       {/* Unlock Request Highlight Box */}
@@ -1218,6 +1434,7 @@ export default function AcademicOverviewPage() {
                 <Link
                   href={`/courses/${selectedCourse.id}`}
                   target="_blank"
+                  rel="noopener noreferrer"
                   className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-medium underline-offset-4 hover:underline"
                 >
                   <Eye className="w-3.5 h-3.5" />
@@ -1259,6 +1476,17 @@ export default function AcademicOverviewPage() {
             </div>
           </div>
         )}
+
+        {/* Executive Summary Briefing Modal */}
+        <AcademicExecutiveBriefingModal
+          isOpen={briefingModalOpen}
+          onClose={() => setBriefingModalOpen(false)}
+          year={selectedTerm?.year || 2568}
+          semester={selectedTerm?.semester || 1}
+          performanceData={perfSummary}
+          atRiskData={atRiskSummary}
+          complianceData={complianceSummary}
+        />
       </DashboardShell>
     </RoleGuard>
   )

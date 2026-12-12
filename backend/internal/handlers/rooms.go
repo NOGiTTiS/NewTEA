@@ -8,6 +8,7 @@ import (
 	"newtea-backend/internal/models"
 
 	"github.com/gofiber/fiber/v2"
+	"gorm.io/gorm"
 )
 
 type RoomWithStats struct {
@@ -23,9 +24,7 @@ type RoomWithStats struct {
 func GetRooms(c *fiber.Ctx) error {
 	var rooms []models.Room
 	if err := database.DB.Order("grade_level asc, room_number asc").Find(&rooms).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{
-			"error": "Failed to fetch rooms: " + err.Error(),
-		})
+		return internalError(c, 500, "ไม่สามารถโหลดข้อมูลห้องเรียนได้", err)
 	}
 
 	// Calculate student count by room
@@ -113,9 +112,7 @@ func CreateRoom(c *fiber.Ctx) error {
 	}
 
 	if err := database.DB.Create(&room).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{
-			"error": "Failed to create room: " + err.Error(),
-		})
+		return internalError(c, 500, "ไม่สามารถสร้างห้องเรียนได้", err)
 	}
 
 	return c.Status(201).JSON(fiber.Map{
@@ -154,12 +151,14 @@ func DeleteRoom(c *fiber.Ctx) error {
 		})
 	}
 
-	// Clean up any advisory teacher assignments for this room
-	database.DB.Where("room_id = ?", roomID).Delete(&models.RoomAdvisor{})
-
-	// Delete room record
-	if err := database.DB.Delete(&room).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete room: " + err.Error()})
+	// Clean up advisors and delete room atomically
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Where("room_id = ?", roomID).Delete(&models.RoomAdvisor{}).Error; err != nil {
+			return err
+		}
+		return tx.Delete(&room).Error
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถลบห้องเรียนได้", err)
 	}
 
 	return c.JSON(fiber.Map{

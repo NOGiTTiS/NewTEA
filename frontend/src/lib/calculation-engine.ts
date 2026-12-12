@@ -215,6 +215,12 @@ export function mapGradeToAspectLevel(
   if (specialGrade === 'ร') {
     return specialRules?.rLevel ?? 1
   }
+  if (specialGrade === 'ผ') {
+    return aspectCriteria?.defaultLevel ?? 3
+  }
+  if (specialGrade === 'มผ') {
+    return 0
+  }
 
   const crit = aspectCriteria ?? {
     name: '',
@@ -308,12 +314,12 @@ export function generateSubscores(count: number, level: number): number[] {
 
 /**
  * Generates desirable subscores for the 8 items:
- * Items 1, 2, and 8 (indices 0, 1, 7) remain 3 (ดีเยี่ยม) for all academic grades.
- * Items 3, 4, 5, 6, 7 (indices 2, 3, 4, 5, 6) use the given level.
+ * Items 1, 2, and 8 (indices 0, 1, 7) remain 3 (ดีเยี่ยม) for passing levels (>= 2)
+ * so that the average summary grade matches the target level consistently.
  */
 export function generateDesirableSubscores(level: number): number[] {
   return Array.from({ length: 8 }, (_, idx) => {
-    if (idx === 0 || idx === 1 || idx === 7) {
+    if (level >= 2 && (idx === 0 || idx === 1 || idx === 7)) {
       return 3
     }
     return level
@@ -434,8 +440,10 @@ export function evaluateStudent(params: {
   const effectiveSpecialGrade = attendanceCheck.specialGrade
   const isR = effectiveSpecialGrade === 'ร'
 
-  if (isMs || isR) {
+  if (isMs || isR || effectiveSpecialGrade === 'มผ') {
     standardGrade = '0'
+  } else if (effectiveSpecialGrade === 'ผ') {
+    standardGrade = 'ผ'
   }
 
   let desirableGrade = 3
@@ -520,9 +528,10 @@ export function formatAutoSGSText(
   if (students.length === 0) return ''
 
   const header = `# Source: NewTEA | Rows: ${students.length}`
+  const sortedCols = [...scoreColumns].sort((a, b) => (a.sequence ?? 0) - (b.sequence ?? 0))
 
   if (mode === 'SCORES_MIDTERM') {
-    const targetCols = scoreColumns.filter((col) => col.periodType === 1 || col.periodType === 2)
+    const targetCols = sortedCols.filter((col) => col.periodType === 1 || col.periodType === 2)
     const rows = students.map((s) =>
       targetCols
         .map((col) => {
@@ -536,7 +545,7 @@ export function formatAutoSGSText(
   }
 
   if (mode === 'SCORES_FINAL') {
-    const targetCols = scoreColumns.filter((col) => col.periodType === 3 || col.periodType === 4)
+    const targetCols = sortedCols.filter((col) => col.periodType === 3 || col.periodType === 4)
     const rows = students.map((s) =>
       targetCols
         .map((col) => {
@@ -551,7 +560,7 @@ export function formatAutoSGSText(
 
   if (mode === 'SCORES_ALL') {
     const rows = students.map((s) =>
-      scoreColumns
+      sortedCols
         .map((col) => {
           if (s.absentMap[col.id]) return 'ข'
           const score = s.scores[col.id]
@@ -564,16 +573,18 @@ export function formatAutoSGSText(
 
   if (mode === 'DESIRABLE') {
     const rows = students.map((s) => {
-      const items = s.parsedDesirableSubscores || [3, 3, 3, 3, 3, 3, 3, 3]
-      return items.slice(0, 8).join('\t') + '\t\t\t\t'
+      const raw = s.parsedDesirableSubscores || []
+      const items = Array.from({ length: 8 }, (_, idx) => raw[idx] ?? 3)
+      return items.join('\t') + '\t\t\t\t'
     })
     return [header, ...rows].join('\n')
   }
 
   if (mode === 'READING') {
     const rows = students.map((s) => {
-      const items = s.parsedReadingSubscores || [3, 3, 3, 3, 3]
-      return items.slice(0, 5).join('\t') + '\t\t\t'
+      const raw = s.parsedReadingSubscores || []
+      const items = Array.from({ length: 5 }, (_, idx) => raw[idx] ?? 3)
+      return items.join('\t') + '\t\t\t'
     })
     return [header, ...rows].join('\n')
   }

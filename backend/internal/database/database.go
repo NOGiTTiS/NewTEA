@@ -3,6 +3,8 @@ package database
 import (
 	"fmt"
 	"log"
+	"os"
+	"strings"
 	"time"
 
 	"newtea-backend/internal/models"
@@ -17,12 +19,17 @@ import (
 var DB *gorm.DB
 
 func InitDB(databaseURL string) (*gorm.DB, error) {
+	gormLogMode := logger.Info
+	if strings.EqualFold(os.Getenv("ENVIRONMENT"), "production") {
+		gormLogMode = logger.Warn
+	}
+
 	var db *gorm.DB
 	var err error
 	maxRetries := 10
 	for attempt := 1; attempt <= maxRetries; attempt++ {
 		db, err = gorm.Open(postgres.Open(databaseURL), &gorm.Config{
-			Logger: logger.Default.LogMode(logger.Info),
+			Logger: logger.Default.LogMode(gormLogMode),
 		})
 		if err == nil {
 			break
@@ -38,8 +45,10 @@ func InitDB(databaseURL string) (*gorm.DB, error) {
 
 	sqlDB, err := db.DB()
 	if err == nil {
-		sqlDB.SetMaxOpenConns(100)
-		sqlDB.SetMaxIdleConns(50)
+		sqlDB.SetMaxOpenConns(25)
+		sqlDB.SetMaxIdleConns(5)
+		sqlDB.SetConnMaxLifetime(30 * time.Minute)
+		sqlDB.SetConnMaxIdleTime(5 * time.Minute)
 	}
 
 	log.Println("Running auto migrations...")
@@ -71,20 +80,58 @@ func InitDB(databaseURL string) (*gorm.DB, error) {
 
 	log.Println("Database auto-migration completed successfully.")
 
-	// Ensure courses text columns are text type (prevent SQLSTATE 22P02 invalid input syntax for json)
-	_ = db.Exec("ALTER TABLE courses ALTER COLUMN structure_data TYPE text USING structure_data::text").Error
-	_ = db.Exec("ALTER TABLE courses ALTER COLUMN description_files TYPE text USING description_files::text").Error
-	_ = db.Exec("ALTER TABLE courses ALTER COLUMN structure_files TYPE text USING structure_files::text").Error
-	_ = db.Exec("ALTER TABLE courses ALTER COLUMN target_rooms TYPE text USING target_rooms::text").Error
-	_ = db.Exec("UPDATE courses SET structure_data = '' WHERE structure_data = '{}'").Error
+	// Ensure courses text columns are text type (only run ALTER TABLE when column is not already text)
+	for _, col := range []string{"structure_data", "description_files", "structure_files", "target_rooms"} {
+		var dataType string
+		if err := db.Raw(`SELECT data_type FROM information_schema.columns WHERE table_schema = current_schema() AND table_name = 'courses' AND column_name = ?`, col).Scan(&dataType).Error; err == nil && dataType != "" && dataType != "text" {
+			if execErr := db.Exec(fmt.Sprintf("ALTER TABLE courses ALTER COLUMN %s TYPE text USING %s::text", col, col)).Error; execErr != nil {
+				log.Printf("Warning: failed to alter courses.%s to text: %v", col, execErr)
+			}
+		}
+	}
+	if err := db.Exec("UPDATE courses SET structure_data = '' WHERE structure_data = '{}'").Error; err != nil {
+		log.Printf("Warning: failed to normalize courses.structure_data: %v", err)
+	}
 
-	// Seed standard 45 classrooms (4.1-4.15, 5.1-5.15, 6.1-6.15) if not exist
+	ensureProductionIndexes(db)
+
+	// Seed standard 48 classrooms (4.1-4.16, 5.1-5.16, 6.1-6.16) if not exist
 	seedInitialRooms(db)
 	seedDefaultSettings(db)
 	seedInitialAdmin(db)
 
 	DB = db
 	return db, nil
+}
+
+func ensureProductionIndexes(db *gorm.DB) {
+	stmts := []string{
+		`CREATE INDEX IF NOT EXISTS idx_students_status_room_seat ON students (status, room_id, seat_no)`,
+		`CREATE INDEX IF NOT EXISTS idx_students_language_group ON students (language_group)`,
+		`CREATE INDEX IF NOT EXISTS idx_students_elective_group ON students (elective_group)`,
+		`CREATE INDEX IF NOT EXISTS idx_students_room_pattern ON students (room_id varchar_pattern_ops)`,
+		`CREATE INDEX IF NOT EXISTS idx_courses_term_dept_code ON courses (term_id, department, course_code)`,
+		`CREATE INDEX IF NOT EXISTS idx_courses_term_creator ON courses (term_id, created_by_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_enroll_course_room_seat ON course_enrollments (course_id, room_id, seat_no)`,
+		`CREATE INDEX IF NOT EXISTS idx_score_cols_course_seq ON score_columns (course_id, sequence, created_at)`,
+		`CREATE INDEX IF NOT EXISTS idx_eval_at_risk_partial ON student_evaluations (enrollment_id) WHERE grade = '0' OR special_grade IN ('ร', 'มส', 'มผ') OR attendance_percentage < 80`,
+		`CREATE INDEX IF NOT EXISTS idx_audit_student_changed_desc ON student_audit_logs (student_id, changed_at DESC)`,
+		`CREATE INDEX IF NOT EXISTS idx_user_role ON "user" (role)`,
+		`CREATE INDEX IF NOT EXISTS idx_user_department ON "user" (department)`,
+		`CREATE INDEX IF NOT EXISTS idx_user_name ON "user" (name)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_user_email_lower ON "user" (LOWER(email))`,
+		`CREATE INDEX IF NOT EXISTS idx_account_user_provider ON account (user_id, provider_id)`,
+		`CREATE INDEX IF NOT EXISTS idx_session_user_expires ON session (user_id, expires_at)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_milestones_term_round ON verification_milestones (term_id, round)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_academic_terms_single_active ON academic_terms (is_active) WHERE is_active = true`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_room_advisors_room_user ON room_advisors (room_id, user_id)`,
+		`CREATE UNIQUE INDEX IF NOT EXISTS idx_course_teachers_single_primary ON course_teachers (course_id) WHERE is_primary = true`,
+	}
+	for _, stmt := range stmts {
+		if err := db.Exec(stmt).Error; err != nil {
+			log.Printf("Warning: index migration statement skipped (%s): %v", stmt, err)
+		}
+	}
 }
 
 func seedDefaultSettings(db *gorm.DB) {
@@ -130,6 +177,11 @@ func seedDefaultSettings(db *gorm.DB) {
 			Key:         "system_name",
 			Value:       "NewTEA - Triam Evaluation & Assessment",
 			Description: "ชื่อระบบแสดงผลบนหัวเว็บและเอกสาร",
+		},
+		{
+			Key:         "system_detail",
+			Value:       "ระบบบันทึกผลการเรียนประจำรายวิชา โรงเรียนเตรียมอุดมศึกษา ภาคเหนือ",
+			Description: "รายละเอียดระบบแสดงต่อท้าย Title บนแท็บเบราว์เซอร์และคำอธิบายเว็บ",
 		},
 		{
 			Key:         "school_name",
@@ -224,15 +276,9 @@ func seedDefaultSettings(db *gorm.DB) {
 }
 
 func seedInitialRooms(db *gorm.DB) {
-	var count int64
-	db.Model(&models.Room{}).Count(&count)
-	if count > 0 {
-		return
-	}
-
-	log.Println("Seeding standard 45 classrooms (4.1-4.15, 5.1-5.15, 6.1-6.15)...")
+	log.Println("Seeding standard 48 classrooms (4.1-4.16, 5.1-5.16, 6.1-6.16)...")
 	for grade := 4; grade <= 6; grade++ {
-		for roomNum := 1; roomNum <= 15; roomNum++ {
+		for roomNum := 1; roomNum <= 16; roomNum++ {
 			roomId := fmt.Sprintf("%d.%d", grade, roomNum)
 			room := models.Room{
 				ID:         roomId,
@@ -246,46 +292,66 @@ func seedInitialRooms(db *gorm.DB) {
 }
 
 func seedInitialAdmin(db *gorm.DB) {
-	adminEmail := "admin@tn.ac.th"
-	defaultPassword := "Admin@2026"
-	now := time.Now()
+	// 1. If any SUPER_ADMIN already exists, do nothing (never reset passwords or log secrets)
+	var superAdminCount int64
+	if err := db.Model(&models.User{}).Where("role = ?", "SUPER_ADMIN").Count(&superAdminCount).Error; err != nil {
+		log.Printf("Warning: Failed to count SUPER_ADMIN users: %v", err)
+		return
+	}
+	if superAdminCount > 0 {
+		return
+	}
 
-	var adminUser models.User
-	err := db.Where("email ILIKE ?", adminEmail).First(&adminUser).Error
+	adminEmail := strings.TrimSpace(os.Getenv("INITIAL_ADMIN_EMAIL"))
+	if adminEmail == "" {
+		adminEmail = "admin@tn.ac.th"
+	}
+
+	// 2. Zero-lockout upgrade: promote existing bootstrap admin@tn.ac.th to SUPER_ADMIN without touching password
+	var existingAdmin models.User
+	if err := db.Where("email ILIKE ?", adminEmail).First(&existingAdmin).Error; err == nil {
+		if err := db.Model(&existingAdmin).Update("role", "SUPER_ADMIN").Error; err != nil {
+			log.Printf("Warning: Failed to promote %s to SUPER_ADMIN: %v", adminEmail, err)
+			return
+		}
+		log.Printf("Promoted existing user %s to SUPER_ADMIN (password preserved)", adminEmail)
+		return
+	}
+
+	// 3. Fresh database: create initial SUPER_ADMIN only when password is available
+	initialPassword := os.Getenv("INITIAL_ADMIN_PASSWORD")
+	if initialPassword == "" {
+		if strings.EqualFold(os.Getenv("ENVIRONMENT"), "production") {
+			log.Println("Notice: No SUPER_ADMIN user found and INITIAL_ADMIN_PASSWORD is not set; skipping automatic admin creation")
+			return
+		}
+		initialPassword = "Admin@2026"
+	}
+
+	passwordHash, err := utils.HashPassword(initialPassword)
 	if err != nil {
-		log.Printf("Seeding default initial admin (%s)...", adminEmail)
+		log.Printf("Warning: Failed to hash initial SUPER_ADMIN password: %v", err)
+		return
+	}
+
+	now := time.Now()
+	err = db.Transaction(func(tx *gorm.DB) error {
 		adminID := uuid.New().String()
-		adminUser = models.User{
+		adminUser := models.User{
 			ID:            adminID,
-			Name:          "ผู้ดูแลระบบ NewTEA (Admin)",
+			Name:          "ผู้ดูแลระบบสูงสุด NewTEA (Super Admin)",
 			Email:         adminEmail,
 			EmailVerified: true,
-			Role:          "ADMIN",
+			Role:          "SUPER_ADMIN",
 			Department:    "ฝ่ายวิชาการ",
 			CreatedAt:     now,
 			UpdatedAt:     now,
 		}
-		if err := db.Create(&adminUser).Error; err != nil {
-			log.Printf("Warning: Failed to create default admin user: %v", err)
-			return
+		if err := tx.Create(&adminUser).Error; err != nil {
+			return err
 		}
-	} else {
-		if adminUser.Role != "ADMIN" {
-			db.Model(&adminUser).Update("role", "ADMIN")
-			log.Printf("Promoted existing user %s to ADMIN", adminEmail)
-		}
-	}
 
-	passwordHash, err := utils.HashPassword(defaultPassword)
-	if err != nil {
-		log.Printf("Warning: Failed to hash default admin password: %v", err)
-		return
-	}
-
-	var adminAccount models.Account
-	err = db.Where("user_id = ? AND provider_id = ?", adminUser.ID, "credential").First(&adminAccount).Error
-	if err != nil {
-		adminAccount = models.Account{
+		adminAccount := models.Account{
 			ID:         uuid.New().String(),
 			UserID:     adminUser.ID,
 			AccountID:  adminUser.ID,
@@ -294,15 +360,12 @@ func seedInitialAdmin(db *gorm.DB) {
 			CreatedAt:  now,
 			UpdatedAt:  now,
 		}
-		if err := db.Create(&adminAccount).Error; err != nil {
-			log.Printf("Warning: Failed to create default admin credential account: %v", err)
-			return
-		}
-		log.Printf("Default superadmin credential account created: %s (Password: %s)", adminEmail, defaultPassword)
-	} else {
-		// Update password to ensure it matches defaultPassword
-		db.Model(&adminAccount).Update("password", passwordHash)
-		log.Printf("Default superadmin credential account verified: %s (Password: %s)", adminEmail, defaultPassword)
+		return tx.Create(&adminAccount).Error
+	})
+	if err != nil {
+		log.Printf("Warning: Failed to seed initial SUPER_ADMIN (%s): %v", adminEmail, err)
+		return
 	}
+	log.Printf("Initial SUPER_ADMIN account created: %s", adminEmail)
 }
 

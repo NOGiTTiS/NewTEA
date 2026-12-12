@@ -8,7 +8,7 @@ FROM golang:1.25-alpine AS builder
 
 WORKDIR /build
 
-ENV GOTOOLCHAIN=auto
+ENV GOTOOLCHAIN=local
 
 RUN apk add --no-cache git ca-certificates tzdata
 
@@ -30,8 +30,12 @@ RUN apk add --no-cache ca-certificates tzdata \
 
 COPY --from=builder /build/server /app/server
 
-# Create upload directory for course attachments
-RUN mkdir -p /app/uploads/courses
+# Create upload directories and non-root runtime user
+RUN mkdir -p /app/uploads/courses /app/uploads/branding \
+    && adduser -D -H -u 1001 appuser \
+    && chown -R appuser:appuser /app
+
+USER appuser
 
 EXPOSE 8080
 

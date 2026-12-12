@@ -1,7 +1,9 @@
 package handlers
 
 import (
+	"crypto/subtle"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -14,12 +16,14 @@ import (
 	"github.com/gofiber/fiber/v2"
 	"github.com/google/uuid"
 	"github.com/xuri/excelize/v2"
+	"gorm.io/gorm"
+	"gorm.io/gorm/clause"
 )
 
 // ValidRoles lists supported roles in NewTEA
-var ValidRoles = []string{"ADMIN", "ACADEMIC", "DEPT_HEAD", "TEACHER", "ADVISOR"}
+var ValidRoles = []string{"SUPER_ADMIN", "ADMIN", "ACADEMIC", "DEPT_HEAD", "TEACHER", "ADVISOR"}
 
-// GetMe returns current authenticated user and their advisor assignments
+// GetMe returns current authenticated user and their advisor assignments + profile stats
 func GetMe(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 	if user == nil {
@@ -30,20 +34,217 @@ func GetMe(c *fiber.Ctx) error {
 
 	// Check if this user is an advisor of any room
 	var advisorRecords []models.RoomAdvisor
-	database.DB.Where("user_id = ?", user.ID).Find(&advisorRecords)
+	database.DB.Where("user_id = ?", user.ID).Order("room_id asc").Find(&advisorRecords)
 	var advisorRooms []string
 	for _, a := range advisorRecords {
 		advisorRooms = append(advisorRooms, a.RoomID)
 	}
 
-	var adminCount int64
-	database.DB.Model(&models.User{}).Where("role = ?", "ADMIN").Count(&adminCount)
+	// Load linked auth providers & password status
+	var accounts []models.Account
+	database.DB.Where("user_id = ?", user.ID).Find(&accounts)
+	providerSet := make(map[string]bool)
+	providers := make([]string, 0, len(accounts))
+	hasPassword := user.PasswordHash != ""
+	for _, acc := range accounts {
+		if acc.ProviderID != "" && !providerSet[acc.ProviderID] {
+			providerSet[acc.ProviderID] = true
+			providers = append(providers, acc.ProviderID)
+		}
+		if acc.ProviderID == "credential" && acc.Password != "" {
+			hasPassword = true
+		}
+	}
+
+	var teachingCourseCount int64
+	database.DB.Model(&models.CourseTeacher{}).Where("user_id = ?", user.ID).Count(&teachingCourseCount)
+
+	var activeSessionCount int64
+	database.DB.Model(&models.Session{}).Where("user_id = ? AND expires_at > ?", user.ID, time.Now()).Count(&activeSessionCount)
+
+	resp := fiber.Map{
+		"user":                user,
+		"isAdvisor":           len(advisorRooms) > 0 || user.Role == "ADVISOR",
+		"advisorRooms":        advisorRooms,
+		"providers":           providers,
+		"hasPassword":         hasPassword,
+		"teachingCourseCount": teachingCourseCount,
+		"activeSessionCount":  activeSessionCount,
+	}
+	if middleware.IsAdminOrAbove(user) {
+		var superAdminCount int64
+		database.DB.Model(&models.User{}).Where("role = ?", "SUPER_ADMIN").Count(&superAdminCount)
+		var adminCount int64
+		database.DB.Model(&models.User{}).Where("role IN ?", []string{"SUPER_ADMIN", "ADMIN"}).Count(&adminCount)
+		resp["superAdminCount"] = superAdminCount
+		resp["adminCount"] = adminCount
+	}
+
+	return c.JSON(resp)
+}
+
+func validateProfileUpdate(name, department string) (string, string, string) {
+	cleanName := strings.TrimSpace(name)
+	cleanDept := strings.TrimSpace(department)
+	if cleanName == "" {
+		return "", "", "กรุณาระบุชื่อ-สกุล"
+	}
+	if len(cleanName) > 255 {
+		return "", "", "ชื่อ-สกุลยาวเกินไป (สูงสุด 255 ตัวอักษร)"
+	}
+	if len(cleanDept) > 100 {
+		return "", "", "ชื่อกลุ่มสาระการเรียนรู้ยาวเกินไป (สูงสุด 100 ตัวอักษร)"
+	}
+	return cleanName, cleanDept, ""
+}
+
+func validateNewPasswordLength(newPassword string) string {
+	if len(newPassword) < 8 {
+		return "รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร"
+	}
+	if len(newPassword) > 128 {
+		return "รหัสผ่านใหม่ยาวเกินไป (สูงสุด 128 ตัวอักษร)"
+	}
+	return ""
+}
+
+// UpdateMe updates the authenticated user's own profile (name and department only; role/email immutable)
+func UpdateMe(c *fiber.Ctx) error {
+	currentUser := middleware.GetCurrentUser(c)
+	if currentUser == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+
+	var input struct {
+		Name       string `json:"name"`
+		Department string `json:"department"`
+	}
+	if err := c.BodyParser(&input); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "ข้อมูลคำขอไม่ถูกต้อง"})
+	}
+
+	cleanName, cleanDept, errMsg := validateProfileUpdate(input.Name, input.Department)
+	if errMsg != "" {
+		return c.Status(400).JSON(fiber.Map{"error": errMsg})
+	}
+
+	updates := map[string]interface{}{
+		"name":       cleanName,
+		"updated_at": time.Now(),
+	}
+	// Security: department is an RBAC boundary for DEPT_HEAD. Never allow DEPT_HEAD or already-assigned users to change it via self-service.
+	if strings.TrimSpace(currentUser.Department) == "" && !strings.EqualFold(currentUser.Role, "DEPT_HEAD") && cleanDept != "" {
+		updates["department"] = cleanDept
+	}
+
+	if err := database.DB.Model(&models.User{}).Where("id = ?", currentUser.ID).Updates(updates).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถบันทึกข้อมูลโปรไฟล์ได้", err)
+	}
+
+	var updated models.User
+	if err := database.DB.Where("id = ?", currentUser.ID).First(&updated).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถโหลดข้อมูลผู้ใช้ที่อัปเดตได้", err)
+	}
 
 	return c.JSON(fiber.Map{
-		"user":         user,
-		"isAdvisor":    len(advisorRooms) > 0 || user.Role == "ADVISOR",
-		"advisorRooms": advisorRooms,
-		"adminCount":   adminCount,
+		"message": "บันทึกข้อมูลโปรไฟล์สำเร็จ",
+		"user":    updated,
+	})
+}
+
+// ChangeMyPassword allows the authenticated user to change or set their own password
+func ChangeMyPassword(c *fiber.Ctx) error {
+	currentUser := middleware.GetCurrentUser(c)
+	if currentUser == nil {
+		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"error": "Unauthorized"})
+	}
+
+	var input struct {
+		CurrentPassword string `json:"currentPassword"`
+		NewPassword     string `json:"newPassword"`
+	}
+	if err := c.BodyParser(&input); err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "ข้อมูลคำขอไม่ถูกต้อง"})
+	}
+
+	if errMsg := validateNewPasswordLength(input.NewPassword); errMsg != "" {
+		return c.Status(400).JSON(fiber.Map{"error": errMsg})
+	}
+
+	var credAccount models.Account
+	credErr := database.DB.Where("user_id = ? AND provider_id = ?", currentUser.ID, "credential").First(&credAccount).Error
+
+	existingHash := ""
+	if credErr == nil && credAccount.Password != "" {
+		existingHash = credAccount.Password
+	} else if currentUser.PasswordHash != "" {
+		existingHash = currentUser.PasswordHash
+	}
+
+	if existingHash != "" {
+		if input.CurrentPassword == "" || !utils.VerifyPassword(input.CurrentPassword, existingHash) {
+			return c.Status(400).JSON(fiber.Map{"error": "รหัสผ่านปัจจุบันไม่ถูกต้อง"})
+		}
+	}
+
+	hashed, err := utils.HashPassword(input.NewPassword)
+	if err != nil {
+		return internalError(c, 500, "ไม่สามารถเข้ารหัสรหัสผ่านใหม่ได้", err)
+	}
+
+	now := time.Now()
+	currentSessionID := ""
+	if sess, ok := c.Locals("session").(models.Session); ok {
+		currentSessionID = sess.ID
+	}
+
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Model(&models.User{}).Where("id = ?", currentUser.ID).Updates(map[string]interface{}{
+			"password_hash": hashed,
+			"updated_at":    now,
+		}).Error; err != nil {
+			return err
+		}
+
+		if credErr == nil {
+			if err := tx.Model(&models.Account{}).Where("id = ?", credAccount.ID).Updates(map[string]interface{}{
+				"password":   hashed,
+				"updated_at": now,
+			}).Error; err != nil {
+				return err
+			}
+		} else if credErr == gorm.ErrRecordNotFound {
+			newAcc := models.Account{
+				ID:         uuid.NewString(),
+				UserID:     currentUser.ID,
+				AccountID:  currentUser.ID,
+				ProviderID: "credential",
+				Password:   hashed,
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			}
+			if err := tx.Create(&newAcc).Error; err != nil {
+				return err
+			}
+		} else {
+			return credErr
+		}
+
+		// Revoke all other sessions while preserving current session
+		if currentSessionID != "" {
+			if err := tx.Where("user_id = ? AND id <> ?", currentUser.ID, currentSessionID).Delete(&models.Session{}).Error; err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return internalError(c, 500, "ไม่สามารถเปลี่ยนรหัสผ่านได้", err)
+	}
+
+	return c.JSON(fiber.Map{
+		"message":     "เปลี่ยนรหัสผ่านเรียบร้อยแล้ว",
+		"hasPassword": true,
 	})
 }
 
@@ -56,7 +257,7 @@ func GetUsers(c *fiber.Ctx) error {
 	query := database.DB.Model(&models.User{})
 
 	if search != "" {
-		pattern := "%" + search + "%"
+		pattern := "%" + escapeLikeWildcards(search) + "%"
 		query = query.Where("name ILIKE ? OR email ILIKE ?", pattern, pattern)
 	}
 
@@ -70,7 +271,7 @@ func GetUsers(c *fiber.Ctx) error {
 
 	var users []models.User
 	if err := query.Order("role asc, name asc").Find(&users).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to fetch users: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถโหลดรายชื่อผู้ใช้งานได้", err)
 	}
 
 	// Map advisor rooms for each user
@@ -111,10 +312,11 @@ func GetUsers(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"users":      userDTOs,
-		"total":      len(users),
-		"roleStats":  stats,
-		"adminCount": stats["ADMIN"],
+		"users":           userDTOs,
+		"total":           len(users),
+		"roleStats":       stats,
+		"superAdminCount": stats["SUPER_ADMIN"],
+		"adminCount":      stats["SUPER_ADMIN"] + stats["ADMIN"],
 	})
 }
 
@@ -138,7 +340,6 @@ func CreateUser(c *fiber.Ctx) error {
 	input.Email = strings.ToLower(strings.TrimSpace(input.Email))
 	input.Department = strings.TrimSpace(input.Department)
 	input.Role = strings.ToUpper(strings.TrimSpace(input.Role))
-	input.Password = strings.TrimSpace(input.Password)
 
 	if input.Name == "" {
 		return c.Status(400).JSON(fiber.Map{"error": "กรุณาระบุชื่อ-นามสกุล"})
@@ -161,11 +362,16 @@ func CreateUser(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "บทบาทผู้ใช้ไม่ถูกต้อง"})
 	}
 
+	generatedPassword := ""
 	if input.Password == "" {
-		input.Password = "Tunorth@2026"
-	}
-	if len(input.Password) < 8 {
-		return c.Status(400).JSON(fiber.Map{"error": "รหัสผ่านต้องมีความยาวอย่างน้อย 8 ตัวอักษร"})
+		var genErr error
+		generatedPassword, genErr = utils.GenerateRandomPassword(12)
+		if genErr != nil {
+			return internalError(c, 500, "ไม่สามารถสร้างรหัสผ่านชั่วคราวได้", genErr)
+		}
+		input.Password = generatedPassword
+	} else if errMsg := validateNewPasswordLength(input.Password); errMsg != "" {
+		return c.Status(400).JSON(fiber.Map{"error": errMsg})
 	}
 
 	// Check email uniqueness
@@ -173,6 +379,11 @@ func CreateUser(c *fiber.Ctx) error {
 	database.DB.Model(&models.User{}).Where("email ILIKE ?", input.Email).Count(&count)
 	if count > 0 {
 		return c.Status(400).JSON(fiber.Map{"error": "อีเมลนี้มีอยู่ในระบบแล้ว กรุณาใช้อีเมลอื่น"})
+	}
+
+	hash, err := utils.HashPassword(input.Password)
+	if err != nil {
+		return internalError(c, 500, "ไม่สามารถเข้ารหัสรหัสผ่านได้", err)
 	}
 
 	now := time.Now()
@@ -188,16 +399,6 @@ func CreateUser(c *fiber.Ctx) error {
 		UpdatedAt:     now,
 	}
 
-	if err := database.DB.Create(&newUser).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to create user: " + err.Error()})
-	}
-
-	// Create Better Auth credential account
-	hash, err := utils.HashPassword(input.Password)
-	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to hash password: " + err.Error()})
-	}
-
 	account := models.Account{
 		ID:         uuid.New().String(),
 		UserID:     newUserID,
@@ -207,14 +408,24 @@ func CreateUser(c *fiber.Ctx) error {
 		CreatedAt:  now,
 		UpdatedAt:  now,
 	}
-	if err := database.DB.Create(&account).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to create user credential account: " + err.Error()})
+
+	if err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Create(&newUser).Error; err != nil {
+			return err
+		}
+		return tx.Create(&account).Error
+	}); err != nil {
+		return internalError(c, 500, "ไม่สามารถสร้างบัญชีผู้ใช้งานได้", err)
 	}
 
-	return c.Status(201).JSON(fiber.Map{
+	resp := fiber.Map{
 		"message": "สร้างผู้ใช้งานสำเร็จเรียบร้อยแล้ว",
 		"user":    newUser,
-	})
+	}
+	if generatedPassword != "" {
+		resp["temporaryPassword"] = generatedPassword
+	}
+	return c.Status(201).JSON(resp)
 }
 
 // UpdateUserInput payload for updating user details
@@ -257,38 +468,49 @@ func UpdateUser(c *fiber.Ctx) error {
 	}
 
 	var user models.User
-	if err := database.DB.Where("id = ?", id).First(&user).Error; err != nil {
-		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบบัญชีผู้ใช้ในระบบ"})
-	}
+	currentUser := middleware.GetCurrentUser(c)
 
-	// Safety check: Prevent demoting the last ADMIN
-	if user.Role == "ADMIN" && input.Role != "ADMIN" {
-		var adminCount int64
-		database.DB.Model(&models.User{}).Where("role = ?", "ADMIN").Count(&adminCount)
-		if adminCount <= 1 {
-			return c.Status(400).JSON(fiber.Map{
-				"error": "ไม่สามารถเปลี่ยนสิทธิ์ผู้ดูแลระบบคนสุดท้ายได้ ต้องมีผู้ดูแลระบบอย่างน้อย 1 คน",
-			})
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&user).Error; err != nil {
+			return fiber.NewError(404, "ไม่พบบัญชีผู้ใช้ในระบบ")
 		}
-	}
 
-	// Check email uniqueness if email changed
-	if user.Email != input.Email {
-		var count int64
-		database.DB.Model(&models.User{}).Where("email ILIKE ? AND id != ?", input.Email, id).Count(&count)
-		if count > 0 {
-			return c.Status(400).JSON(fiber.Map{"error": "อีเมลนี้มีผู้ใช้งานอื่นใช้อยู่แล้ว"})
+		// Self-demotion safeguard for SUPER_ADMIN
+		if currentUser != nil && currentUser.ID == user.ID && user.Role == "SUPER_ADMIN" && input.Role != "SUPER_ADMIN" {
+			return fiber.NewError(400, "ไม่สามารถลดสิทธิ์บทบาทผู้ดูแลระบบสูงสุดของตนเองได้")
 		}
-	}
 
-	user.Name = input.Name
-	user.Email = input.Email
-	user.Role = input.Role
-	user.Department = input.Department
-	user.UpdatedAt = time.Now()
+		// Safety check: Prevent demoting the last SUPER_ADMIN
+		if user.Role == "SUPER_ADMIN" && input.Role != "SUPER_ADMIN" {
+			var superAdminCount int64
+			tx.Model(&models.User{}).Where("role = ? AND id != ?", "SUPER_ADMIN", user.ID).Count(&superAdminCount)
+			if superAdminCount == 0 {
+				return fiber.NewError(400, "ต้องมีผู้ดูแลระบบสูงสุด (SUPER_ADMIN) อย่างน้อย 1 บัญชี")
+			}
+		}
 
-	if err := database.DB.Save(&user).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to update user: " + err.Error()})
+		// Check email uniqueness if email changed
+		if user.Email != input.Email {
+			var count int64
+			tx.Model(&models.User{}).Where("email ILIKE ? AND id != ?", input.Email, id).Count(&count)
+			if count > 0 {
+				return fiber.NewError(400, "อีเมลนี้มีผู้ใช้งานอื่นใช้อยู่แล้ว")
+			}
+		}
+
+		user.Name = input.Name
+		user.Email = input.Email
+		user.Role = input.Role
+		user.Department = input.Department
+		user.UpdatedAt = time.Now()
+
+		return tx.Save(&user).Error
+	})
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถอัปเดตข้อมูลผู้ใช้ได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -301,49 +523,57 @@ func UpdateUser(c *fiber.Ctx) error {
 func DeleteUser(c *fiber.Ctx) error {
 	id := c.Params("id")
 
-	var user models.User
-	if err := database.DB.Where("id = ?", id).First(&user).Error; err != nil {
-		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบบัญชีผู้ใช้ในระบบ"})
-	}
-
 	// Safeguard 1: Cannot delete self
 	currentUser := middleware.GetCurrentUser(c)
 	if currentUser != nil && currentUser.ID == id {
 		return c.Status(400).JSON(fiber.Map{"error": "ไม่สามารถลบบัญชีของตนเองที่กำลังเข้าสู่ระบบอยู่ได้"})
 	}
 
-	// Safeguard 2: Cannot delete last ADMIN
-	if user.Role == "ADMIN" {
-		var adminCount int64
-		database.DB.Model(&models.User{}).Where("role = ?", "ADMIN").Count(&adminCount)
-		if adminCount <= 1 {
-			return c.Status(400).JSON(fiber.Map{"error": "ไม่สามารถลบผู้ดูแลระบบคนสุดท้ายได้"})
+	// Clean up associated records atomically in transaction
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		var user models.User
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&user).Error; err != nil {
+			return fiber.NewError(404, "ไม่พบบัญชีผู้ใช้ในระบบ")
 		}
-	}
 
-	// Clean up associated records in transaction
-	tx := database.DB.Begin()
-	if err := tx.Where("user_id = ?", id).Delete(&models.Session{}).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete user sessions: " + err.Error()})
+		// Safeguard 2: Cannot delete last SUPER_ADMIN
+		if user.Role == "SUPER_ADMIN" {
+			var superAdminCount int64
+			tx.Model(&models.User{}).Where("role = ? AND id != ?", "SUPER_ADMIN", id).Count(&superAdminCount)
+			if superAdminCount == 0 {
+				return fiber.NewError(400, "ไม่สามารถลบผู้ดูแลระบบสูงสุด (SUPER_ADMIN) คนสุดท้ายได้")
+			}
+		}
+
+		// Safeguard 3: Cannot delete a user who owns courses without reassigning first
+		var ownedCourses int64
+		if err := tx.Model(&models.Course{}).Where("created_by_id = ?", id).Count(&ownedCourses).Error; err != nil {
+			return err
+		}
+		if ownedCourses > 0 {
+			return fiber.NewError(400, fmt.Sprintf("ไม่สามารถลบบัญชีนี้ได้ เนื่องจากเป็นผู้สร้างรายวิชาอยู่ %d วิชา", ownedCourses))
+		}
+
+		if err := tx.Where("user_id = ?", id).Delete(&models.Session{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&models.Account{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&models.RoomAdvisor{}).Error; err != nil {
+			return err
+		}
+		if err := tx.Where("user_id = ?", id).Delete(&models.CourseTeacher{}).Error; err != nil {
+			return err
+		}
+		return tx.Where("id = ?", id).Delete(&models.User{}).Error
+	})
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถลบบัญชีผู้ใช้ได้", err)
 	}
-	if err := tx.Where("user_id = ?", id).Delete(&models.Account{}).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete user accounts: " + err.Error()})
-	}
-	if err := tx.Where("user_id = ?", id).Delete(&models.RoomAdvisor{}).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete user advisor records: " + err.Error()})
-	}
-	if err := tx.Where("user_id = ?", id).Delete(&models.CourseTeacher{}).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete user course teacher assignments: " + err.Error()})
-	}
-	if err := tx.Where("id = ?", id).Delete(&models.User{}).Error; err != nil {
-		tx.Rollback()
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to delete user: " + err.Error()})
-	}
-	tx.Commit()
 
 	return c.JSON(fiber.Map{
 		"message": "ลบบัญชีผู้ใช้เรียบร้อยแล้ว",
@@ -363,9 +593,8 @@ func ResetUserPassword(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
-	input.Password = strings.TrimSpace(input.Password)
-	if len(input.Password) < 8 {
-		return c.Status(400).JSON(fiber.Map{"error": "รหัสผ่านใหม่ต้องมีความยาวอย่างน้อย 8 ตัวอักษร"})
+	if errMsg := validateNewPasswordLength(input.Password); errMsg != "" {
+		return c.Status(400).JSON(fiber.Map{"error": errMsg})
 	}
 
 	var user models.User
@@ -375,33 +604,45 @@ func ResetUserPassword(c *fiber.Ctx) error {
 
 	hash, err := utils.HashPassword(input.Password)
 	if err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to hash password: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถเข้ารหัสรหัสผ่านได้", err)
 	}
 
-	var account models.Account
-	err = database.DB.Where("user_id = ? AND provider_id = ?", id, "credential").First(&account).Error
-	now := time.Now()
+	err = database.DB.Transaction(func(tx *gorm.DB) error {
+		var account models.Account
+		findErr := tx.Where("user_id = ? AND provider_id = ?", id, "credential").First(&account).Error
+		now := time.Now()
+		if findErr != nil {
+			account = models.Account{
+				ID:         uuid.New().String(),
+				UserID:     id,
+				AccountID:  id,
+				ProviderID: "credential",
+				Password:   hash,
+				CreatedAt:  now,
+				UpdatedAt:  now,
+			}
+			if err := tx.Create(&account).Error; err != nil {
+				return err
+			}
+		} else {
+			account.Password = hash
+			account.UpdatedAt = now
+			if err := tx.Save(&account).Error; err != nil {
+				return err
+			}
+		}
+		// Sync user.password_hash as well
+		if err := tx.Model(&models.User{}).Where("id = ?", id).Updates(map[string]interface{}{
+			"password_hash": hash,
+			"updated_at":    now,
+		}).Error; err != nil {
+			return err
+		}
+		// Revoke all existing sessions so old sessions cannot remain logged in after password reset
+		return tx.Where("user_id = ?", id).Delete(&models.Session{}).Error
+	})
 	if err != nil {
-		// Create new credential account if didn't exist (e.g. was Google only)
-		account = models.Account{
-			ID:         uuid.New().String(),
-			UserID:     id,
-			AccountID:  id,
-			ProviderID: "credential",
-			Password:   hash,
-			CreatedAt:  now,
-			UpdatedAt:  now,
-		}
-		if err := database.DB.Create(&account).Error; err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": "Failed to create account password: " + err.Error()})
-		}
-	} else {
-		// Update existing password
-		account.Password = hash
-		account.UpdatedAt = now
-		if err := database.DB.Save(&account).Error; err != nil {
-			return c.Status(500).JSON(fiber.Map{"error": "Failed to update account password: " + err.Error()})
-		}
+		return internalError(c, 500, "ไม่สามารถรีเซ็ตรหัสผ่านได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -432,31 +673,39 @@ func UpdateUserRole(c *fiber.Ctx) error {
 	}
 	if !isValid {
 		return c.Status(400).JSON(fiber.Map{
-			"error":      "Invalid role. Supported roles: ADMIN, ACADEMIC, DEPT_HEAD, TEACHER, ADVISOR",
+			"error":      "Invalid role. Supported roles: SUPER_ADMIN, ADMIN, ACADEMIC, DEPT_HEAD, TEACHER, ADVISOR",
 			"validRoles": ValidRoles,
 		})
 	}
 
 	var user models.User
-	if err := database.DB.Where("id = ?", id).First(&user).Error; err != nil {
-		return c.Status(404).JSON(fiber.Map{"error": "User not found"})
-	}
-
-	// Safety check: Prevent demoting the last ADMIN
-	if user.Role == "ADMIN" && input.Role != "ADMIN" {
-		var adminCount int64
-		database.DB.Model(&models.User{}).Where("role = ?", "ADMIN").Count(&adminCount)
-		if adminCount <= 1 {
-			return c.Status(400).JSON(fiber.Map{
-				"error": "ไม่สามารถเปลี่ยนสิทธิ์ผู้ดูแลระบบคนสุดท้ายได้ ต้องมีผู้ดูแลระบบอย่างน้อย 1 คน",
-			})
+	currentUser := middleware.GetCurrentUser(c)
+	err := database.DB.Transaction(func(tx *gorm.DB) error {
+		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&user).Error; err != nil {
+			return fiber.NewError(404, "User not found")
 		}
-	}
 
-	user.Role = input.Role
-	user.UpdatedAt = time.Now()
-	if err := database.DB.Save(&user).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to update user role: " + err.Error()})
+		if currentUser != nil && currentUser.ID == user.ID && user.Role == "SUPER_ADMIN" && input.Role != "SUPER_ADMIN" {
+			return fiber.NewError(400, "ไม่สามารถลดสิทธิ์บทบาทผู้ดูแลระบบสูงสุดของตนเองได้")
+		}
+
+		if user.Role == "SUPER_ADMIN" && input.Role != "SUPER_ADMIN" {
+			var superAdminCount int64
+			tx.Model(&models.User{}).Where("role = ? AND id != ?", "SUPER_ADMIN", user.ID).Count(&superAdminCount)
+			if superAdminCount == 0 {
+				return fiber.NewError(400, "ต้องมีผู้ดูแลระบบสูงสุด (SUPER_ADMIN) อย่างน้อย 1 บัญชี")
+			}
+		}
+
+		user.Role = input.Role
+		user.UpdatedAt = time.Now()
+		return tx.Save(&user).Error
+	})
+	if err != nil {
+		if fe, ok := err.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถอัปเดตสิทธิ์ผู้ใช้ได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -486,7 +735,7 @@ func UpdateUserDepartment(c *fiber.Ctx) error {
 	user.Department = strings.TrimSpace(input.Department)
 	user.UpdatedAt = time.Now()
 	if err := database.DB.Save(&user).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to update department: " + err.Error()})
+		return internalError(c, 500, "ไม่สามารถอัปเดตกลุ่มสาระการเรียนรู้ได้", err)
 	}
 
 	return c.JSON(fiber.Map{
@@ -497,30 +746,19 @@ func UpdateUserDepartment(c *fiber.Ctx) error {
 
 // SetupFirstAdminInput payload
 type SetupFirstAdminInput struct {
-	UserID string `json:"userId"`
-	Email  string `json:"email"`
+	UserID         string `json:"userId"`
+	Email          string `json:"email"`
+	BootstrapToken string `json:"bootstrapToken"`
 }
 
-// SetupFirstAdmin boots the first administrator if no admin exists in the system
+// SetupFirstAdmin boots the first super administrator if no SUPER_ADMIN exists in the system
 func SetupFirstAdmin(c *fiber.Ctx) error {
-	var adminCount int64
-	database.DB.Model(&models.User{}).Where("role = ?", "ADMIN").Count(&adminCount)
-
-	// If admin already exists, caller must be an ADMIN
-	currentUser := middleware.GetCurrentUser(c)
-	if adminCount > 0 {
-		if currentUser == nil || currentUser.Role != "ADMIN" {
-			return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
-				"error": "มีผู้ดูแลระบบในระบบแล้ว การตั้งค่าผู้ดูแลเพิ่มเติมต้องทำโดยผู้ดูแลระบบเท่านั้น",
-			})
-		}
-	}
-
 	var input SetupFirstAdminInput
 	_ = c.BodyParser(&input)
 
 	input.Email = strings.TrimSpace(input.Email)
 	input.UserID = strings.TrimSpace(input.UserID)
+	currentUser := middleware.GetCurrentUser(c)
 
 	if input.Email == "" && input.UserID == "" && currentUser != nil {
 		input.Email = currentUser.Email
@@ -528,29 +766,62 @@ func SetupFirstAdmin(c *fiber.Ctx) error {
 	}
 
 	if input.Email == "" && input.UserID == "" {
-		return c.Status(400).JSON(fiber.Map{"error": "กรุณาระบุอีเมลหรือรหัสผู้ใช้ที่ต้องการแต่งตั้งเป็นผู้ดูแลระบบ"})
+		return c.Status(400).JSON(fiber.Map{"error": "กรุณาระบุอีเมลหรือรหัสผู้ใช้ที่ต้องการแต่งตั้งเป็นผู้ดูแลระบบสูงสุด"})
 	}
 
 	var targetUser models.User
-	var err error
-	if input.UserID != "" {
-		err = database.DB.Where("id = ?", input.UserID).First(&targetUser).Error
-	} else {
-		err = database.DB.Where("email ILIKE ?", input.Email).First(&targetUser).Error
-	}
+	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
+		// Prevent TOCTOU race when booting initial SUPER_ADMIN
+		if err := tx.Exec("SELECT pg_advisory_xact_lock(hashtext('newtea_setup_first_admin'))").Error; err != nil {
+			return err
+		}
 
-	if err != nil {
-		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบบัญชีผู้ใช้ที่ระบุในระบบ"})
-	}
+		var superAdminCount int64
+		if err := tx.Model(&models.User{}).Where("role = ?", "SUPER_ADMIN").Count(&superAdminCount).Error; err != nil {
+			return err
+		}
 
-	targetUser.Role = "ADMIN"
-	targetUser.UpdatedAt = time.Now()
-	if err := database.DB.Save(&targetUser).Error; err != nil {
-		return c.Status(500).JSON(fiber.Map{"error": "Failed to promote user to ADMIN: " + err.Error()})
+		if superAdminCount > 0 {
+			if !middleware.IsSuperAdmin(currentUser) {
+				return fiber.NewError(fiber.StatusForbidden, "มีผู้ดูแลระบบสูงสุดในระบบแล้ว การตั้งค่าผู้ดูแลเพิ่มเติมต้องทำโดย SUPER_ADMIN เท่านั้น")
+			}
+		} else if strings.EqualFold(os.Getenv("ENVIRONMENT"), "production") && !middleware.IsSuperAdmin(currentUser) {
+			expectedToken := strings.TrimSpace(os.Getenv("BOOTSTRAP_SETUP_TOKEN"))
+			providedToken := strings.TrimSpace(c.Get("X-Bootstrap-Token"))
+			if providedToken == "" {
+				providedToken = strings.TrimSpace(input.BootstrapToken)
+			}
+			if expectedToken == "" {
+				return fiber.NewError(fiber.StatusForbidden, "Production mode requires INITIAL_ADMIN_PASSWORD or BOOTSTRAP_SETUP_TOKEN to initialize SUPER_ADMIN")
+			}
+			if len(providedToken) == 0 || subtle.ConstantTimeCompare([]byte(providedToken), []byte(expectedToken)) != 1 {
+				return fiber.NewError(fiber.StatusForbidden, "Invalid or missing bootstrap setup token")
+			}
+		}
+
+		var findErr error
+		if input.UserID != "" {
+			findErr = tx.Where("id = ?", input.UserID).First(&targetUser).Error
+		} else {
+			findErr = tx.Where("email ILIKE ?", input.Email).First(&targetUser).Error
+		}
+		if findErr != nil {
+			return fiber.NewError(404, "ไม่พบบัญชีผู้ใช้ที่ระบุในระบบ")
+		}
+
+		targetUser.Role = "SUPER_ADMIN"
+		targetUser.UpdatedAt = time.Now()
+		return tx.Save(&targetUser).Error
+	})
+	if txErr != nil {
+		if fe, ok := txErr.(*fiber.Error); ok {
+			return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+		}
+		return internalError(c, 500, "ไม่สามารถแต่งตั้งผู้ดูแลระบบสูงสุดได้", txErr)
 	}
 
 	return c.JSON(fiber.Map{
-		"message": "แต่งตั้งผู้ดูแลระบบ (ADMIN) สำเร็จเรียบร้อยแล้ว",
+		"message": "แต่งตั้งผู้ดูแลระบบสูงสุด (SUPER_ADMIN) สำเร็จเรียบร้อยแล้ว",
 		"user":    targetUser,
 	})
 }
@@ -560,6 +831,9 @@ func ImportUsers(c *fiber.Ctx) error {
 	fileHeader, err := c.FormFile("file")
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{"error": "Please provide an Excel or CSV file"})
+	}
+	if fileHeader.Size > 5*1024*1024 {
+		return c.Status(400).JSON(fiber.Map{"error": "ขนาดไฟล์ต้องไม่เกิน 5 MB"})
 	}
 
 	file, err := fileHeader.Open()
@@ -571,7 +845,7 @@ func ImportUsers(c *fiber.Ctx) error {
 	result, err := services.ParseAndImportUsers(file, fileHeader.Filename)
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{
-			"error": err.Error(),
+			"error": "ไม่สามารถนำเข้าไฟล์ผู้ใช้ได้ กรุณาตรวจสอบรูปแบบไฟล์",
 		})
 	}
 
@@ -586,9 +860,9 @@ func ImportUsers(c *fiber.Ctx) error {
 func GetUserTemplate(c *fiber.Ctx) error {
 	// Prepend UTF-8 BOM so Microsoft Excel on Windows opens Thai text correctly
 	csvContent := "\xef\xbb\xbfname,email,department,role,password\n" +
-		"สมชาย ใจดี,somchai.j@tn.ac.th,กลุ่มสาระการเรียนรู้คณิตศาสตร์,TEACHER,Tunorth@2026\n" +
-		"สมหญิง รักเรียน,somying.r@tn.ac.th,กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี,DEPT_HEAD,Tunorth@2026\n" +
-		"แอดมิน ระบบ,admin.sys@tn.ac.th,,ADMIN,Tunorth@2026\n"
+		"สมชาย ใจดี,somchai.j@tn.ac.th,กลุ่มสาระการเรียนรู้คณิตศาสตร์,TEACHER,\n" +
+		"สมหญิง รักเรียน,somying.r@tn.ac.th,กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี,DEPT_HEAD,\n" +
+		"แอดมิน ระบบ,admin.sys@tn.ac.th,,ADMIN,\n"
 
 	c.Set("Content-Type", "text/csv; charset=utf-8")
 	c.Set("Content-Disposition", "attachment; filename=users_template.csv")
@@ -613,19 +887,19 @@ func GetUserTemplateXlsx(c *fiber.Ctx) error {
 	f.SetCellValue(sheet, "B2", "somchai.j@tn.ac.th")
 	f.SetCellValue(sheet, "C2", "กลุ่มสาระการเรียนรู้คณิตศาสตร์")
 	f.SetCellValue(sheet, "D2", "TEACHER")
-	f.SetCellValue(sheet, "E2", "Tunorth@2026")
+	f.SetCellValue(sheet, "E2", "")
 
 	f.SetCellValue(sheet, "A3", "สมหญิง รักเรียน")
 	f.SetCellValue(sheet, "B3", "somying.r@tn.ac.th")
 	f.SetCellValue(sheet, "C3", "กลุ่มสาระการเรียนรู้วิทยาศาสตร์และเทคโนโลยี")
 	f.SetCellValue(sheet, "D3", "DEPT_HEAD")
-	f.SetCellValue(sheet, "E3", "Tunorth@2026")
+	f.SetCellValue(sheet, "E3", "")
 
 	f.SetCellValue(sheet, "A4", "แอดมิน ระบบ")
 	f.SetCellValue(sheet, "B4", "admin.sys@tn.ac.th")
 	f.SetCellValue(sheet, "C4", "")
 	f.SetCellValue(sheet, "D4", "ADMIN")
-	f.SetCellValue(sheet, "E4", "Tunorth@2026")
+	f.SetCellValue(sheet, "E4", "")
 
 	c.Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	c.Set("Content-Disposition", "attachment; filename=users_template.xlsx")

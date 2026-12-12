@@ -40,7 +40,7 @@
        │                                                         │
        │   ┌──────────────────────┐    ┌──────────────────────┐  │
        │   │ tea-frontend         │    │ tea-backend          │  │
-       │   │ Next.js 16 + Bun     │◄──►│ Go 1.26 + Fiber      │  │
+       │   │ Next.js 16 + Bun     │◄──►│ Go 1.25 + Fiber      │  │
        │   │ Port: 3000           │    │ Port: 8080           │  │
        │   └──────────────────────┘    └──────────┬───────────┘  │
        │                                          │ (GORM)       │
@@ -62,7 +62,7 @@
 | **URL ภายในโรงเรียน (LAN)** | `http://192.168.165.11:8010` | ใช้งานได้แม้ไม่มีอินเทอร์เน็ตภายนอก |
 | **URL ภายนอก (Internet)** | `https://tea.tn.ac.th` | ผ่าน Cloudflare Tunnel (SSL อัตโนมัติ) |
 | **คอนเทนเนอร์ฐานข้อมูล** | `tea-db` (Postgres 17-alpine) | จัดการผ่าน `~/TUNorth/infra` |
-| **ชื่อฐานข้อมูล (DB Name)** | `tunorth-tea_db` | ผู้ใช้: `tea_user`, รหัสผ่าน: `tea_password` |
+| **ชื่อฐานข้อมูล (DB Name)** | `tunorth-tea_db` | ผู้ใช้: `tea_user`, รหัสผ่าน: กำหนดใน `TEA_DB_PASSWORD` / `POSTGRES_PASSWORD` (ซิงค์ระหว่าง `infra/.env` และ `apps/NewTEA/.env`) |
 | **คอนเทนเนอร์ Backend** | `tea-backend` (Go Fiber v2) | พอร์ตภายใน: `8080` |
 | **คอนเทนเนอร์ Frontend** | `tea-frontend` (Next.js 16 Bun Standalone) | พอร์ตภายใน: `3000` |
 | **โฟลเดอร์เก็บข้อมูลถาวร** | `~/TUNorth/data/postgres/tea`<br>`~/TUNorth/data/uploads/tea` | เก็บข้อมูล DB และไฟล์แนบหลักสูตร |
@@ -105,10 +105,10 @@ chmod +x ./scripts/deploy_newtea.sh
 
 #### ขั้นตอนที่ 1: สร้างโฟลเดอร์เก็บข้อมูลถาวรและกำหนดสิทธิ์
 ```bash
-# สร้างโฟลเดอร์สำหรับ Database Volume และไฟล์อัปโหลด
+# สร้างโฟลเดอร์สำหรับ Database Volume และไฟล์อัปโหลด พร้อมกำหนดสิทธิ์สำหรับ UID 1001 (appuser)
 mkdir -p ~/TUNorth/data/postgres/tea
-mkdir -p ~/TUNorth/data/uploads/tea
-chmod -R 777 ~/TUNorth/data/postgres/tea ~/TUNorth/data/uploads/tea
+mkdir -p ~/TUNorth/data/uploads/tea/courses ~/TUNorth/data/uploads/tea/branding
+sudo chown -R 1001:1001 ~/TUNorth/data/uploads/tea
 ```
 
 #### ขั้นตอนที่ 2: เปิดใช้งานคอนเทนเนอร์ฐานข้อมูล (`tea-db`) และ Proxy (`local-nginx`)
@@ -147,17 +147,17 @@ docker ps --filter "name=tea" --format "table {{.Names}}\t{{.Status}}\t{{.Ports}
 เมื่อรันระบบเป็นครั้งแรกบนฐานข้อมูลที่ว่างเปล่า (Fresh DB):
 1. **Auto-Migration:** Go Backend จะสร้างตารางในฐานข้อมูลทั้ง 18 ตารางให้อัตโนมัติ
 2. **Initial Seeding:** ระบบจะลงข้อมูลพื้นฐานให้อัตโนมัติ:
-   - บัญชีห้องเรียนปกติ 45 ห้อง (`4.1` - `6.15`)
+   - บัญชีห้องเรียนปกติ 48 ห้อง (`4.1` - `6.16`)
    - เกณฑ์การประเมิน 3 ด้านและข้อมูลสถานศึกษา
    - **บัญชีผู้ดูแลระบบคนแรก (Superadmin):**
-     - **อีเมล:** `admin@tn.ac.th`
-     - **รหัสผ่านเริ่มต้น:** `Admin@2026`
-     - **สิทธิ์:** `ADMIN` (เข้ารหัส Scrypt ตามมาตรฐาน Better Auth)
+     - **อีเมล:** `admin@tn.ac.th` (หรือกำหนดเองผ่าน `POST /api/users/setup-first-admin` พร้อม header `X-Bootstrap-Token` / `BOOTSTRAP_SETUP_TOKEN`)
+     - **รหัสผ่านเริ่มต้น:** กำหนดผ่านตัวแปร `INITIAL_ADMIN_PASSWORD` ใน `apps/NewTEA/.env` (เข้ารหัส Scrypt ตามมาตรฐาน Better Auth)
+     - **สิทธิ์:** `SUPER_ADMIN` / `ADMIN`
 
 ### การเข้าสู่ระบบ:
 - **ช่องทางภายในโรงเรียน (LAN):** เปิดเว็บเบราว์เซอร์ไปที่ `http://192.168.165.11:8010/login`
 - **ช่องทางอินเทอร์เน็ต:** เปิดเว็บเบราว์เซอร์ไปที่ `https://tea.tn.ac.th/login`
-- กรอกอีเมล `admin@tn.ac.th` และรหัสผ่าน `Admin@2026` เพื่อเริ่มต้นใช้งาน
+- กรอกอีเมล `admin@tn.ac.th` และรหัสผ่านที่กำหนดใน `INITIAL_ADMIN_PASSWORD` เพื่อเริ่มต้นใช้งาน
 
 > [!WARNING]
 > เพื่อความปลอดภัยของข้อมูลเกรดและผลการเรียนทั้งโรงเรียน **กรุณาเปลี่ยนรหัสผ่านของบัญชี admin ทันทีหลังล็อกอินครั้งแรก** โดยไปที่เมนู **"จัดการผู้ใช้" (`/admin/users`)** แล้วกดปุ่ม "รีเซ็ตรหัสผ่าน"
@@ -184,7 +184,7 @@ Nginx Reverse Proxy ของโรงเรียน (`local-nginx`) ถูก�
    - **Subdomain:** `tea`
    - **Domain:** `tn.ac.th`
    - **Service Type:** `HTTP`
-   - **URL:** `tea-frontend:3000` (หรือ `local-nginx:8010`)
+   - **URL:** `http://local-nginx:80` (ชี้ผ่าน Virtual Host ของ Nginx กลาง ซึ่งรองรับทั้ง `tea.tn.ac.th` และ `/api/auth`)
 4. กด **Save hostname**
 5. ระบบ Cloudflare จะสร้าง SSL Certificate (HTTPS) และเปิดให้เข้าใช้งานผ่าน `https://tea.tn.ac.th` ทันทีภายใน 1 นาที
 
@@ -278,15 +278,12 @@ docker logs -f tea-db
 - **สาเหตุ:** โดเมนและ Origin ไม่ตรงกัน
 - **วิธีแก้ไข:** ระบบในเวอร์ชันปัจจุบันได้เปิด `trustedOrigins` ครอบคลุมทั้ง `http://192.168.165.11:8010` และ `https://tea.tn.ac.th` ไว้เรียบร้อยแล้ว หากยังพบปัญหาให้ตรวจสอบว่าเข้าใช้งานผ่านพอร์ต `8010` หรือไม่
 
-### ❓ ปัญหาที่ 5: ลืมรหัสผ่าน Admin และต้องการรีเซ็ตฉุกเฉินผ่าน Terminal
-รันคำสั่ง SQL ตรงเข้าสู่ฐานข้อมูล:
+### ❓ ปัญหาที่ 5: ลืมรหัสผ่าน Admin และต้องการกู้คืนสิทธิ์ฉุกเฉิน
+รันคำสั่ง SQL เพื่อเลื่อนสิทธิ์บัญชีที่มีอยู่ (เช่น บัญชี Google SSO `@tn.ac.th` ของผู้ดูแลระบบ):
 ```bash
-docker exec -it tea-db psql -U tea_user -d tunorth-tea_db -c "UPDATE \"user\" SET role = 'ADMIN' WHERE email = 'admin@tn.ac.th';"
+docker exec -it tea-db psql -U tea_user -d tunorth-tea_db -c "UPDATE \"user\" SET role = 'SUPER_ADMIN' WHERE email = 'admin@tn.ac.th';"
 ```
-หรือรันสคริปต์รีเซ็ตรหัสผ่านของ Better Auth:
-```bash
-docker exec -it tea-frontend bun run src/scripts/seed-admin.ts
-```
+จากนั้นสามารถรีเซ็ตรหัสผ่านผ่านหน้าจัดการผู้ใช้ (`/admin/users`) หรือสร้างบัญชีใหม่ผ่าน API `POST /api/users/setup-first-admin` พร้อม `BOOTSTRAP_SETUP_TOKEN` (สำหรับระบบที่ยังไม่มี Admin) ทั้งนี้การสร้าง/นำเข้าผู้ใช้ใหม่จะสุ่มรหัสผ่านชั่วคราวแบบ Cryptographic ให้อัตโนมัติและแสดงผลครั้งเดียวในหน้าจอ Admin
 
 ---
 *จัดทำและตรวจสอบความถูกต้องโดย: ทีมวิศวกรรมสถาปัตยกรรมระบบ NewTEA (TUNorth DevOps Team)*
