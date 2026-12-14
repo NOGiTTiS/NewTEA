@@ -1,9 +1,9 @@
-import { NextRequest, NextResponse } from 'next/server'
+import { NextResponse } from 'next/server'
 import { resolveEffectiveFaviconUrl } from '@/lib/branding-utils'
 
 export const dynamic = 'force-dynamic'
 
-export async function GET(request: NextRequest) {
+export async function GET() {
   const baseUrl =
     process.env.BACKEND_INTERNAL_URL ||
     process.env.NEXT_PUBLIC_API_URL ||
@@ -28,14 +28,11 @@ export async function GET(request: NextRequest) {
   }
 
   const target = resolveEffectiveFaviconUrl(siteFavicon)
-  const redirectUrl =
-    target.startsWith('http://') || target.startsWith('https://')
-      ? target
-      : new URL(target, request.url)
 
-  return NextResponse.redirect(redirectUrl, {
+  return new NextResponse(null, {
     status: 307,
     headers: {
+      Location: target,
       'Cache-Control': 'no-store'
     }
   })
