@@ -6,7 +6,9 @@ import { DynamicBranding } from '@/components/dynamic-branding'
 import {
   DEFAULT_SYSTEM_NAME,
   DEFAULT_SYSTEM_DETAIL,
-  formatDocumentTitle
+  formatDocumentTitle,
+  resolveEffectiveFaviconUrl,
+  inferFaviconMimeType
 } from '@/lib/branding-utils'
 import { Toaster } from 'sonner'
 
@@ -30,7 +32,7 @@ async function getPublicSettings(): Promise<Record<string, string>> {
   const baseUrl = process.env.BACKEND_INTERNAL_URL || process.env.NEXT_PUBLIC_API_URL || 'http://127.0.0.1:8080'
   try {
     const res = await fetch(`${baseUrl}/api/settings/public`, {
-      next: { revalidate: 300 },
+      cache: 'no-store',
       signal: AbortSignal.timeout(2000)
     })
     if (res.ok) {
@@ -47,10 +49,18 @@ export async function generateMetadata(): Promise<Metadata> {
   const d = await getPublicSettings()
   const systemName = d.system_name || DEFAULT_SYSTEM_NAME
   const systemDetail = d.system_detail !== undefined ? d.system_detail : DEFAULT_SYSTEM_DETAIL
+  const effectiveFavicon = resolveEffectiveFaviconUrl(d.site_favicon)
+  const faviconType = inferFaviconMimeType(effectiveFavicon)
 
   return {
     title: formatDocumentTitle(systemName, systemDetail),
-    description: systemDetail || DEFAULT_SYSTEM_DETAIL
+    description: systemDetail || DEFAULT_SYSTEM_DETAIL,
+    icons: {
+      icon: faviconType
+        ? [{ url: effectiveFavicon, type: faviconType }]
+        : [{ url: effectiveFavicon }],
+      shortcut: [effectiveFavicon]
+    }
   }
 }
 

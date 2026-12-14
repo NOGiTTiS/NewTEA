@@ -1,13 +1,16 @@
 'use client'
 
-import { useCallback, useEffect } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { usePathname } from 'next/navigation'
 import { fetchApi } from '@/lib/api'
 import { useBrandingStore } from '@/lib/branding-store'
 import {
   DEFAULT_SYSTEM_NAME,
   DEFAULT_SYSTEM_DETAIL,
-  formatDocumentTitle
+  formatDocumentTitle,
+  isSafeBrandingAssetUrl,
+  resolveEffectiveFaviconUrl,
+  inferFaviconMimeType
 } from '@/lib/branding-utils'
 import {
   DEFAULT_BRAND_PRIMARY_HEX,
@@ -165,14 +168,63 @@ export function applyThemeColors(themeColor: string) {
   }
 }
 
+export function applyFavicon(faviconUrl?: string): void {
+  if (typeof document === 'undefined' || !document.head) return
+
+  const effectiveFavicon = resolveEffectiveFaviconUrl(faviconUrl)
+  const mimeType = inferFaviconMimeType(effectiveFavicon)
+
+  const syncLink = (el: HTMLLinkElement) => {
+    el.href = effectiveFavicon
+    if (mimeType) {
+      el.type = mimeType
+    } else {
+      el.removeAttribute('type')
+    }
+    el.removeAttribute('sizes')
+  }
+
+  let hasIcon = false
+  let hasShortcutIcon = false
+
+  const existingLinks = document.head.querySelectorAll<HTMLLinkElement>("link[rel~='icon']")
+  existingLinks.forEach((el) => {
+    syncLink(el)
+    const rel = (el.rel || '').toLowerCase().trim()
+    if (rel === 'icon') hasIcon = true
+    if (rel === 'shortcut icon') hasShortcutIcon = true
+  })
+
+  if (!hasIcon) {
+    const link = document.createElement('link')
+    link.rel = 'icon'
+    syncLink(link)
+    document.head.appendChild(link)
+  }
+
+  if (!hasShortcutIcon) {
+    const shortcutLink = document.createElement('link')
+    shortcutLink.rel = 'shortcut icon'
+    syncLink(shortcutLink)
+    document.head.appendChild(shortcutLink)
+  }
+}
+
 export function DynamicBranding({ initialSettings }: { initialSettings?: Record<string, string> }) {
   const pathname = usePathname()
   const systemName = useBrandingStore((s) => s.systemName)
   const systemDetail = useBrandingStore((s) => s.systemDetail)
+  const siteFavicon = useBrandingStore((s) => s.siteFavicon)
+  const hasHydratedSettingsRef = useRef(false)
 
   useEffect(() => {
     document.title = formatDocumentTitle(systemName, systemDetail)
   }, [pathname, systemName, systemDetail])
+
+  useEffect(() => {
+    if (!hasHydratedSettingsRef.current) return
+    applyFavicon(siteFavicon)
+  }, [pathname, siteFavicon])
 
   const applySettingsPayload = useCallback((d: Record<string, string>, explicitColor?: string) => {
     const sysName = d['system_name']
@@ -181,12 +233,10 @@ export function DynamicBranding({ initialSettings }: { initialSettings?: Record<
     const faviconUrl = d['site_favicon']
     const siteLogo = d['site_logo']
     const siteCopyright = d['site_copyright']
-    const isSafeAsset = (u?: string) => {
-      const val = (u || '').trim()
-      return val !== '' && (val.startsWith('/uploads/') || val.startsWith('https://') || val.startsWith('http://'))
-    }
-    const safeLogo = isSafeAsset(siteLogo) ? siteLogo.trim() : ''
-    const safeFavicon = isSafeAsset(faviconUrl) ? faviconUrl.trim() : ''
+    const safeLogo = isSafeBrandingAssetUrl(siteLogo) ? siteLogo.trim() : ''
+    const safeFavicon = isSafeBrandingAssetUrl(faviconUrl) ? faviconUrl.trim() : ''
+
+    hasHydratedSettingsRef.current = true
 
     useBrandingStore.getState().setBranding({
       systemName: sysName || DEFAULT_SYSTEM_NAME,
@@ -209,27 +259,12 @@ export function DynamicBranding({ initialSettings }: { initialSettings?: Record<
       applyThemeColors(targetColor)
     }
 
-    const effectiveFavicon = safeFavicon || '/icon.svg'
-    let link = document.querySelector<HTMLLinkElement>("link[rel~='icon']")
-    if (!link) {
-      link = document.createElement('link')
-      link.rel = 'icon'
-      document.head.appendChild(link)
-    }
-    link.href = effectiveFavicon
-
-    let shortcutLink = document.querySelector<HTMLLinkElement>("link[rel='shortcut icon']")
-    if (!shortcutLink) {
-      shortcutLink = document.createElement('link')
-      shortcutLink.rel = 'shortcut icon'
-      document.head.appendChild(shortcutLink)
-    }
-    shortcutLink.href = effectiveFavicon
+    applyFavicon(safeFavicon)
 
     document.title = formatDocumentTitle(sysName || DEFAULT_SYSTEM_NAME, sysDetail)
   }, [])
 
-  const updateBranding = useCallback((explicitColor?: string) => {
+  const updateBranding = useCallback((explicitColor?: string, forceFetch = false) => {
     if (typeof window !== 'undefined') {
       const activeColor = explicitColor || localStorage.getItem('tea_theme_color')
       if (activeColor && /^#[0-9A-Fa-f]{6}$/.test(activeColor)) {
@@ -241,12 +276,14 @@ export function DynamicBranding({ initialSettings }: { initialSettings?: Record<
       }
     }
 
-    if (initialSettings && !explicitColor && Object.keys(initialSettings).length > 0) {
+    if (!forceFetch && !explicitColor && initialSettings && Object.keys(initialSettings).length > 0) {
       applySettingsPayload(initialSettings)
       return
     }
 
-    fetchApi<{ data?: Record<string, string>, settings?: Record<string, string> }>('/api/settings/public')
+    fetchApi<{ data?: Record<string, string>, settings?: Record<string, string> }>('/api/settings/public', {
+      cache: 'no-store'
+    })
       .then((res) => {
         const d = res?.data || res?.settings || {}
         applySettingsPayload(d, explicitColor)
@@ -259,18 +296,24 @@ export function DynamicBranding({ initialSettings }: { initialSettings?: Record<
 
     // 1. Listen for in-app settings updated event
     const handleBrandingUpdated = (e?: Event) => {
-      const customEvent = e as CustomEvent<{ themeColor?: string }>
+      const customEvent = e as CustomEvent<{ themeColor?: string; settings?: Record<string, string> }>
       const newColor = customEvent?.detail?.themeColor
       if (newColor && /^#[0-9A-Fa-f]{6}$/.test(newColor)) {
         applyThemeColors(newColor)
       }
-      updateBranding(newColor)
+      if (customEvent?.detail?.settings) {
+        applySettingsPayload(customEvent.detail.settings, newColor)
+      }
+      updateBranding(newColor, true)
     }
 
     // 2. Listen for cross-tab storage changes (sync across open tabs immediately)
     const handleStorageChange = (e: StorageEvent) => {
       if (e.key === 'tea_theme_color' && e.newValue && /^#[0-9A-Fa-f]{6}$/.test(e.newValue)) {
         applyThemeColors(e.newValue)
+      }
+      if (e.key === 'tea_branding_updated_at') {
+        updateBranding(undefined, true)
       }
     }
 
@@ -280,7 +323,7 @@ export function DynamicBranding({ initialSettings }: { initialSettings?: Record<
       const currentDay = new Date().getDay()
       if (currentDay !== lastCheckedDay) {
         lastCheckedDay = currentDay
-        updateBranding()
+        updateBranding(undefined, true)
       }
     }, 60000)
 
@@ -292,7 +335,7 @@ export function DynamicBranding({ initialSettings }: { initialSettings?: Record<
       window.removeEventListener('branding-updated', handleBrandingUpdated)
       window.removeEventListener('storage', handleStorageChange)
     }
-  }, [updateBranding])
+  }, [applySettingsPayload, updateBranding])
 
   return null
 }

@@ -14,7 +14,9 @@ import {
 import {
   DEFAULT_SYSTEM_NAME,
   DEFAULT_SYSTEM_DETAIL,
-  formatDocumentTitle
+  formatDocumentTitle,
+  isSafeBrandingAssetUrl,
+  resolveEffectiveFaviconUrl
 } from '@/lib/branding-utils'
 import {
   DEFAULT_BRAND_PRIMARY_HEX,
@@ -196,7 +198,7 @@ export default function AdminSettingsPage() {
   const isSafeAssetUrl = (url: string) => {
     const trimmed = url.trim()
     if (!trimmed) return true
-    return trimmed.startsWith('/uploads/') || trimmed.startsWith('https://') || trimmed.startsWith('http://')
+    return isSafeBrandingAssetUrl(trimmed)
   }
 
   // Save General Settings
@@ -211,7 +213,16 @@ export default function AdminSettingsPage() {
         method: 'PUT',
         body: JSON.stringify(generalSettings)
       })
-      window.dispatchEvent(new CustomEvent('branding-updated'))
+      window.dispatchEvent(
+        new CustomEvent('branding-updated', {
+          detail: { settings: { ...generalSettings } }
+        })
+      )
+      try {
+        localStorage.setItem('tea_branding_updated_at', String(Date.now()))
+      } catch {
+        // Ignore storage errors
+      }
       router.refresh()
       toast.success('บันทึกข้อมูลทั่วไปและสถานศึกษาเรียบร้อยแล้ว')
     } catch (err: unknown) {
@@ -584,7 +595,7 @@ export default function AdminSettingsPage() {
                         {/* Preview Box */}
                         <div className="flex items-center gap-4 p-3 rounded-xl bg-background border border-border">
                           <div className="w-16 h-16 rounded-xl border border-border flex items-center justify-center overflow-hidden bg-muted/40 shrink-0">
-                            {generalSettings.site_logo && isSafeAssetUrl(generalSettings.site_logo) ? (
+                            {isSafeBrandingAssetUrl(generalSettings.site_logo) ? (
                               <img
                                 src={generalSettings.site_logo}
                                 alt="Logo Preview"
@@ -667,15 +678,11 @@ export default function AdminSettingsPage() {
                           <p className="text-[10px] font-bold text-muted-foreground uppercase tracking-wider">จำลองการแสดงผลบนแท็บเบราว์เซอร์</p>
                           <div className="flex items-center gap-2 px-3 py-1.5 bg-muted/60 rounded-lg border border-border max-w-xs shadow-xs">
                             <div className="w-4 h-4 rounded shrink-0 flex items-center justify-center overflow-hidden">
-                              {generalSettings.site_favicon && isSafeAssetUrl(generalSettings.site_favicon) ? (
-                                <img
-                                  src={generalSettings.site_favicon}
-                                  alt="Favicon Preview"
-                                  className="w-full h-full object-contain"
-                                />
-                              ) : (
-                                <GraduationCap className="w-3.5 h-3.5 text-brand-600" />
-                              )}
+                              <img
+                                src={resolveEffectiveFaviconUrl(generalSettings.site_favicon)}
+                                alt="Favicon Preview"
+                                className="w-full h-full object-contain"
+                              />
                             </div>
                             <span className="text-xs font-medium text-foreground truncate">
                               {generalSettings.system_name || 'NewTEA'}
