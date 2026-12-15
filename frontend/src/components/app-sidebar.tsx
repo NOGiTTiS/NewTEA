@@ -220,13 +220,13 @@ export function AppSidebar() {
   }, [userRole, session?.user, t])
 
   const renderNavLinks = (collapsed: boolean) => (
-    <div className={collapsed ? 'space-y-4' : 'space-y-6'}>
+    <div className={collapsed ? 'space-y-3' : 'space-y-4'}>
       {navGroups.map((group, groupIdx) => (
         <div key={group.groupTitle} className={collapsed ? 'space-y-1.5' : 'space-y-1.5'}>
           {collapsed ? (
             groupIdx > 0 && <div className="h-px bg-border/60 mx-1.5 my-2" />
           ) : (
-            <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70 mb-2">
+            <div className="px-3 text-[10px] font-bold uppercase tracking-wider text-muted-foreground/70 mb-1.5">
               {group.groupTitle}
             </div>
           )}
@@ -303,11 +303,10 @@ export function AppSidebar() {
   )
 
   const renderSidebarContent = (collapsed: boolean) => (
-    <div className="flex flex-col h-full justify-between select-none">
-      <div className="space-y-4">
-        {/* Brand Header */}
-        {collapsed ? (
-          <div className="p-3 border-b border-border/80 flex flex-col items-center gap-2">
+    <div className="flex flex-col h-full min-h-0 overflow-hidden select-none">
+      {/* Brand Header */}
+      {collapsed ? (
+        <div className="shrink-0 p-3 border-b border-border/80 flex flex-col items-center gap-2">
             <Link
               href="/"
               className="w-10 h-10 rounded-2xl bg-brand-500 text-white flex items-center justify-center font-bold shadow-md shadow-brand-500/25 shrink-0 group transition-transform hover:scale-105 overflow-hidden p-1.5"
@@ -337,7 +336,7 @@ export function AppSidebar() {
             </button>
           </div>
         ) : (
-          <div className="p-4 border-b border-border/80 flex items-center justify-between gap-2">
+          <div className="shrink-0 p-4 border-b border-border/80 flex items-center justify-between gap-2">
             <Link href="/" className="flex items-center gap-3 group min-w-0 flex-1">
               <div className="w-10 h-10 rounded-2xl bg-brand-500 text-white flex items-center justify-center font-bold shadow-md shadow-brand-500/25 shrink-0 transition-transform group-hover:scale-105 overflow-hidden p-1.5">
                 {siteLogo ? (
@@ -380,14 +379,13 @@ export function AppSidebar() {
           </div>
         )}
 
-        {/* Navigation Links */}
-        <div className={`overflow-y-auto max-h-[calc(100vh-230px)] ${collapsed ? 'px-2' : 'px-3'}`}>
-          {renderNavLinks(collapsed)}
-        </div>
+      {/* Navigation Links */}
+      <div className={`flex-1 min-h-0 overflow-y-auto overscroll-contain py-3 ${collapsed ? 'px-2' : 'px-3'}`}>
+        {renderNavLinks(collapsed)}
       </div>
 
       {/* Bottom: User Profile & Theme Controller */}
-      <div className={`border-t border-border/80 bg-card/40 ${collapsed ? 'p-2 space-y-2' : 'p-3 space-y-2'}`}>
+      <div className={`shrink-0 border-t border-border/80 bg-card/40 ${collapsed ? 'p-2 space-y-2' : 'p-3 space-y-2'}`}>
         {collapsed ? (
           <div className="flex flex-col items-center gap-2">
             <LanguageToggle compact={true} />
@@ -515,7 +513,7 @@ export function AppSidebar() {
     <>
       {/* Desktop Sticky Sidebar (Width animates between w-64 and w-20) */}
       <aside
-        className={`hidden lg:flex flex-col h-screen sticky top-0 border-r border-border bg-card/60 backdrop-blur-md z-30 shrink-0 transition-all duration-300 ease-in-out ${
+        className={`hidden lg:flex flex-col h-screen h-dvh overflow-hidden sticky top-0 border-r border-border bg-card/60 backdrop-blur-md z-30 shrink-0 transition-all duration-300 ease-in-out ${
           isCollapsed ? 'w-20 min-w-[5rem]' : 'w-64 min-w-[16rem]'
         }`}
       >
@@ -571,8 +569,8 @@ export function AppSidebar() {
           />
 
           {/* Drawer Content */}
-          <div className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-card border-r border-border shadow-2xl z-50 flex flex-col justify-between animate-in slide-in-from-left duration-200">
-            <div className="flex items-center justify-between p-4 border-b border-border">
+          <div className="fixed inset-y-0 left-0 w-72 max-w-[85vw] bg-card border-r border-border shadow-2xl z-50 flex flex-col h-dvh overflow-hidden animate-in slide-in-from-left duration-200">
+            <div className="shrink-0 flex items-center justify-between p-4 border-b border-border">
               <div className="flex items-center gap-2.5 min-w-0 flex-1">
                 <div className="w-8 h-8 rounded-xl bg-brand-500 text-white flex items-center justify-center font-bold text-sm shrink-0 overflow-hidden p-1">
                   {siteLogo ? (
@@ -607,9 +605,9 @@ export function AppSidebar() {
               </button>
             </div>
 
-            <div className="flex-1 overflow-y-auto px-3 py-4">{renderNavLinks(false)}</div>
+            <div className="flex-1 min-h-0 overflow-y-auto overscroll-contain px-3 py-3">{renderNavLinks(false)}</div>
 
-            <div className="p-3 border-t border-border space-y-2 bg-card/40">
+            <div className="shrink-0 p-3 border-t border-border space-y-2 bg-card/40">
               <div className="flex items-center justify-between px-2 py-1">
                 <span className="text-[11px] text-muted-foreground font-medium">{t.common.language}</span>
                 <LanguageToggle />
