@@ -3,6 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { AlertTriangle, ArrowLeft, RefreshCw } from 'lucide-react'
+import { useT } from '@/lib/i18n'
 
 interface AcademicErrorProps {
   error: Error & { digest?: string }
@@ -10,6 +11,7 @@ interface AcademicErrorProps {
 }
 
 export default function AcademicError({ error, reset }: AcademicErrorProps) {
+  const { t } = useT()
   React.useEffect(() => {
     console.error('[AcademicPageError]', error)
   }, [error])
@@ -23,14 +25,14 @@ export default function AcademicError({ error, reset }: AcademicErrorProps) {
 
         <div className="space-y-2">
           <h2 className="text-xl font-bold tracking-tight text-foreground">
-            เกิดข้อผิดพลาดในการแสดงผลหน้าวิชาการ
+            {t.academic.errorTitle}
           </h2>
           <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-            ระบบพบข้อผิดพลาดชั่วคราวขณะประมวลผลข้อมูล กรุณาลองโหลดหน้านี้อีกครั้งหรือกลับไปที่หน้าหลัก
+            {t.academic.errorDesc}
           </p>
           {error?.digest && (
             <p className="text-[11px] font-mono text-muted-foreground/80">
-              รหัสอ้างอิง: {error.digest}
+              {error.digest}
             </p>
           )}
         </div>
@@ -42,14 +44,14 @@ export default function AcademicError({ error, reset }: AcademicErrorProps) {
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition-all shadow-sm cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
-            ลองโหลดใหม่
+            {t.academic.retryBtn}
           </button>
           <Link
             href="/"
             className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all"
           >
             <ArrowLeft className="w-4 h-4" />
-            กลับหน้าหลัก
+            {t.errors.backHomeBtn}
           </Link>
         </div>
       </div>

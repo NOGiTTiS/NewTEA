@@ -4,6 +4,7 @@ import * as React from 'react'
 import Link from 'next/link'
 import { useSession } from '@/lib/auth-client'
 import { useBrandingStore } from '@/lib/branding-store'
+import { formatMsg, useT } from '@/lib/i18n'
 import { ShieldAlert, ArrowLeft, LogIn, RefreshCw } from 'lucide-react'
 
 interface RoleGuardProps {
@@ -14,13 +15,14 @@ interface RoleGuardProps {
 export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
   const { data: session, isPending } = useSession()
   const { shortSystemName } = useBrandingStore()
+  const { t } = useT()
 
   // 1. Loading State
   if (isPending) {
     return (
       <div className="min-h-[50vh] flex flex-col items-center justify-center gap-3">
         <RefreshCw className="w-6 h-6 animate-spin text-brand-500" />
-        <span className="text-xs text-muted-foreground font-medium">กำลังตรวจสอบสิทธิ์การเข้าใช้งาน...</span>
+        <span className="text-xs text-muted-foreground font-medium">{t.auth.checkingSession}</span>
       </div>
     )
   }
@@ -35,10 +37,10 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
           </div>
           <div className="space-y-2">
             <h2 className="text-xl font-bold tracking-tight text-foreground">
-              กรุณาเข้าสู่ระบบก่อนเข้าใช้งาน
+              {t.auth.loginRequiredTitle}
             </h2>
             <p className="text-xs sm:text-sm text-muted-foreground">
-              หน้านี้สงวนสิทธิ์เฉพาะครูและบุคลากรที่เข้าสู่ระบบ {shortSystemName} เรียบร้อยแล้ว
+              {formatMsg(t.auth.loginRequiredDesc, { system: shortSystemName || 'NewTEA' })}
             </p>
           </div>
           <div className="pt-2 flex flex-col sm:flex-row items-center gap-2.5">
@@ -47,14 +49,14 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition-all shadow-sm"
             >
               <LogIn className="w-4 h-4" />
-              เข้าสู่ระบบ (@tn.ac.th)
+              {t.auth.signInWithSchool}
             </Link>
             <Link
               href="/"
               className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all"
             >
               <ArrowLeft className="w-4 h-4" />
-              กลับหน้าหลัก
+              {t.common.backHome}
             </Link>
           </div>
         </div>
@@ -82,10 +84,13 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
             </div>
             <div className="space-y-2">
               <h2 className="text-xl font-bold tracking-tight text-foreground">
-                403 ไม่ได้รับสิทธิ์เข้าถึง (Forbidden)
+                {t.auth.forbiddenTitle}
               </h2>
               <p className="text-xs sm:text-sm text-muted-foreground leading-relaxed">
-                บัญชีของท่านมีบทบาทเป็น <span className="font-semibold text-foreground">[{userRole}]</span> ซึ่งไม่ได้รับอนุญาตให้เข้าถึงหน้านี้ (เฉพาะสิทธิ์ {allowedRoles.join(', ')})
+                {formatMsg(t.auth.forbiddenDesc, {
+                  role: userRole,
+                  allowed: allowedRoles.join(', '),
+                })}
               </p>
             </div>
             <div className="pt-2 flex flex-col sm:flex-row items-center gap-2.5">
@@ -94,14 +99,14 @@ export function RoleGuard({ children, allowedRoles }: RoleGuardProps) {
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition-all shadow-sm"
               >
                 <ArrowLeft className="w-4 h-4" />
-                กลับหน้าหลัก
+                {t.common.backHome}
               </Link>
               <Link
                 href="/login"
                 className="w-full inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all"
               >
                 <LogIn className="w-4 h-4" />
-                สลับบัญชีผู้ใช้
+                {t.auth.switchAccount}
               </Link>
             </div>
           </div>

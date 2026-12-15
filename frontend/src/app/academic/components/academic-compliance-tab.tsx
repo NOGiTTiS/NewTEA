@@ -6,6 +6,7 @@ import { fetchApi } from '@/lib/api'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { toSafeArray, toSafeNumber } from '@/lib/academic-utils'
+import { useT } from '@/lib/i18n'
 import {
   CheckCircle2,
   Clock,
@@ -75,6 +76,7 @@ export function AcademicComplianceTab({
   termId,
   selectedDept
 }: AcademicComplianceTabProps) {
+  const { t } = useT()
   const [data, setData] = React.useState<AcademicComplianceResponse | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
 
@@ -213,7 +215,7 @@ export function AcademicComplianceTab({
         {/* Round 1 */}
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted-foreground">ระยะ 1: ก่อนกลางภาค</span>
+            <span className="text-xs font-medium text-muted-foreground">{t.deptHead.colPhase1}</span>
             <div className="p-2 rounded-xl bg-blue-50 text-blue-600 dark:bg-blue-950/50 dark:text-blue-400">
               <Clock className="w-4 h-4" />
             </div>
@@ -232,7 +234,7 @@ export function AcademicComplianceTab({
         {/* Round 2 */}
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted-foreground">ระยะ 2: กลางภาค</span>
+            <span className="text-xs font-medium text-muted-foreground">{t.deptHead.colPhase2}</span>
             <div className="p-2 rounded-xl bg-indigo-50 text-indigo-600 dark:bg-indigo-950/50 dark:text-indigo-400">
               <Clock className="w-4 h-4" />
             </div>
@@ -251,7 +253,7 @@ export function AcademicComplianceTab({
         {/* Round 3 */}
         <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted-foreground">ระยะ 3: ปลายภาค</span>
+            <span className="text-xs font-medium text-muted-foreground">{t.deptHead.colPhase3}</span>
             <div className="p-2 rounded-xl bg-purple-50 text-purple-600 dark:bg-purple-950/50 dark:text-purple-400">
               <Clock className="w-4 h-4" />
             </div>

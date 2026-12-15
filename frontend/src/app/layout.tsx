@@ -3,6 +3,7 @@ import { Prompt, Inter, Sarabun } from 'next/font/google'
 import './globals.css'
 import { ThemeProvider } from '@/components/theme-provider'
 import { DynamicBranding } from '@/components/dynamic-branding'
+import { LocaleSync } from '@/components/locale-sync'
 import {
   DEFAULT_SYSTEM_NAME,
   DEFAULT_SYSTEM_DETAIL,
@@ -92,6 +93,7 @@ export default async function RootLayout({
           disableTransitionOnChange
         >
           <DynamicBranding initialSettings={initialSettings} />
+          <LocaleSync />
           {children}
           <Toaster richColors position="top-right" />
         </ThemeProvider>

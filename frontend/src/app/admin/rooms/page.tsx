@@ -9,6 +9,7 @@ import { useSession } from '@/lib/auth-client'
 import { fetchApi } from '@/lib/api'
 import { compareRooms } from '@/lib/utils'
 import { useBrandingStore } from '@/lib/branding-store'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   DoorOpen,
   Plus,
@@ -34,6 +35,7 @@ interface RoomItem {
 }
 
 export default function RoomsManagementPage() {
+  const { t } = useT()
   const { shortSystemName } = useBrandingStore()
   const [rooms, setRooms] = React.useState<RoomItem[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
@@ -185,9 +187,9 @@ export default function RoomsManagementPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
-        title="จัดการห้องเรียน (Classrooms)"
-        description="บริหารจัดการโครงสร้างห้องเรียน (เปิดห้องเรียนเพิ่ม หรือลดห้องเรียน) โรงเรียนเตรียมอุดมศึกษาภาคเหนือ"
-        badge={`${rooms.length} ห้องเรียน`}
+        title={t.admin.rooms.pageTitle}
+        description={t.admin.rooms.pageDesc}
+        badge={formatMsg(t.common.itemsCount, { count: rooms.length })}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -196,8 +198,8 @@ export default function RoomsManagementPage() {
               className="flex items-center gap-1 px-3 py-2 sm:px-4 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="hidden sm:inline">เปิดห้องเรียนใหม่</span>
-              <span className="sm:hidden">เพิ่มห้อง</span>
+              <span className="hidden sm:inline">{t.admin.rooms.btnAddRoom}</span>
+              <span className="sm:hidden">{t.common.add}</span>
             </button>
           </div>
         }

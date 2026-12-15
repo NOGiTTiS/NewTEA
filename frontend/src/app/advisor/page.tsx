@@ -7,6 +7,7 @@ import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { fetchApi } from '@/lib/api'
 import { sortRooms } from '@/lib/utils'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   Users,
   Search,
@@ -65,6 +66,7 @@ const DEFAULT_48_ROOMS = [
 ]
 
 export default function AdvisorDashboardPage() {
+  const { t, locale } = useT()
   const [assignedRooms, setAssignedRooms] = React.useState<string[]>([])
   const [allRooms, setAllRooms] = React.useState<string[]>(DEFAULT_48_ROOMS)
   const [selectedRoom, setSelectedRoom] = React.useState<string>('4.1')
@@ -165,9 +167,9 @@ export default function AdvisorDashboardPage() {
   return (
     <RoleGuard>
       <DashboardShell
-      title="แดชบอร์ดครูที่ปรึกษา"
-      description="ข้อมูลภาพรวมนักเรียนในความดูแลและที่ปรึกษาประจำห้อง"
-      badge={`ห้อง ม.${selectedRoom}`}
+      title={t.advisor.pageTitle}
+      description={t.advisor.pageDesc}
+      badge={`${t.common.room} ${selectedRoom}`}
       actions={
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
@@ -175,10 +177,10 @@ export default function AdvisorDashboardPage() {
             onClick={() => loadRoomData()}
             disabled={isLoading}
             className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0"
-            title="รีเฟรชข้อมูล"
+            title={t.common.refresh}
           >
             <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-            <span className="hidden sm:inline">รีเฟรช</span>
+            <span className="hidden sm:inline">{t.common.refresh}</span>
           </button>
         </div>
       }
@@ -211,7 +213,7 @@ export default function AdvisorDashboardPage() {
                         : 'bg-muted/50 hover:bg-muted text-muted-foreground hover:text-foreground'
                     }`}
                   >
-                    <span>มัธยมศึกษาปีที่ {g}</span>
+                    <span>{locale === 'en' ? `Grade M.${g}` : `มัธยมศึกษาปีที่ ${g}`}</span>
                     {assignedInGrade > 0 && (
                       <span className={`text-[10px] px-1.5 py-0.2 rounded-full font-bold ${
                         isActive ? 'bg-white/20 text-white' : 'bg-brand-500/10 text-brand-600 dark:text-brand-400'
@@ -227,7 +229,7 @@ export default function AdvisorDashboardPage() {
                 <div className="ml-auto md:ml-2">
                   <span className="text-[11px] font-semibold text-amber-600 dark:text-amber-400 bg-amber-500/10 px-2.5 py-1 rounded-xl border border-amber-500/20 inline-flex items-center gap-1">
                     <span>★</span>
-                    <span>ห้องที่ท่านดูแล: ม.{assignedRooms.join(', ม.')}</span>
+                    <span>{t.advisor.myRoomsTab}: {assignedRooms.join(', ')}</span>
                   </span>
                 </div>
               )}
@@ -482,10 +484,10 @@ export default function AdvisorDashboardPage() {
             <div>
               <h3 className="font-bold text-sm text-foreground flex items-center gap-2">
                 <Users className="w-4 h-4 text-brand-500 shrink-0" />
-                รายชื่อนักเรียนห้อง ม.{selectedRoom}
+                {t.common.room} {selectedRoom}
               </h3>
               <p className="text-xs text-muted-foreground">
-                แสดงผลทั้งหมด {filteredStudents.length} คน
+                {formatMsg(t.common.studentsCount, { count: filteredStudents.length })}
               </p>
             </div>
 
@@ -493,7 +495,7 @@ export default function AdvisorDashboardPage() {
               <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
-                placeholder="ค้นหารหัส หรือชื่อนักเรียน..."
+                placeholder={t.advisor.searchPlaceholder}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value)
@@ -508,12 +510,12 @@ export default function AdvisorDashboardPage() {
             <table className="w-full text-xs text-left">
               <thead className="bg-muted/40 text-muted-foreground uppercase text-[10px] tracking-wider border-b border-border">
                 <tr>
-                  <th className="px-4 py-2.5 font-semibold">เลขที่</th>
-                  <th className="px-4 py-2.5 font-semibold">รหัสนักเรียน</th>
-                  <th className="px-4 py-2.5 font-semibold">ชื่อ - นามสกุล</th>
-                  <th className="px-4 py-2.5 font-semibold">ภาษาที่ 3</th>
-                  <th className="px-4 py-2.5 font-semibold">วิชาเลือก</th>
-                  <th className="px-4 py-2.5 font-semibold">สถานะ</th>
+                  <th className="px-4 py-2.5 font-semibold">{t.advisor.colNo}</th>
+                  <th className="px-4 py-2.5 font-semibold">{t.advisor.colStudentId}</th>
+                  <th className="px-4 py-2.5 font-semibold">{t.advisor.colStudentName}</th>
+                  <th className="px-4 py-2.5 font-semibold">{t.advisor.colThirdLang}</th>
+                  <th className="px-4 py-2.5 font-semibold">{t.advisor.colElective}</th>
+                  <th className="px-4 py-2.5 font-semibold">{t.advisor.colStatus}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-border">
@@ -554,9 +556,9 @@ export default function AdvisorDashboardPage() {
                             : 'bg-red-500/10 text-red-600 dark:text-red-400'
                         }`}
                       >
-                        {s.status === 'ACTIVE' && 'ปกติ'}
-                        {s.status === 'TRANSFERRED' && 'ย้ายห้อง'}
-                        {s.status === 'RESIGNED' && 'พ้นสภาพ'}
+                        {s.status === 'ACTIVE' && t.status.active}
+                        {s.status === 'TRANSFERRED' && t.status.transferred}
+                        {s.status === 'RESIGNED' && t.status.resigned}
                       </span>
                     </td>
                   </tr>

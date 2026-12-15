@@ -10,6 +10,7 @@ import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { normalizeDeptHeadCourse, toSafeArray } from '@/lib/academic-utils'
 import { useSession } from '@/lib/auth-client'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   ShieldCheck,
   Search,
@@ -82,6 +83,7 @@ const ROUND_NAMES: Record<number, string> = {
 }
 
 export default function DeptHeadDashboardPage() {
+  const { t, locale } = useT()
   const { data: session } = useSession()
   const user = session?.user as { role?: string; department?: string; name?: string } | undefined
   const userRole = (user?.role || '').toUpperCase()
@@ -477,9 +479,9 @@ export default function DeptHeadDashboardPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'DEPT_HEAD']}>
       <DashboardShell
-        title="ตรวจรับรองคะแนนกลุ่มสาระฯ"
-        description="สำหรับหัวหน้ากลุ่มสาระการเรียนรู้ ตรวจสอบความถูกต้องและอนุมัติหรือส่งกลับแก้ไขคะแนนประจำ 3 ระยะ"
-        badge={`${courses.length} วิชา`}
+        title={t.deptHead.pageTitle}
+        description={t.deptHead.pageDesc}
+        badge={formatMsg(t.courses.myCoursesCount, { count: courses.length })}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -487,10 +489,10 @@ export default function DeptHeadDashboardPage() {
               onClick={handleRefresh}
               disabled={isRefreshing}
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0"
-              title="รีเฟรชข้อมูล"
+              title={t.common.refresh}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">รีเฟรช</span>
+              <span className="hidden sm:inline">{t.common.refresh}</span>
             </button>
           </div>
         }
@@ -500,22 +502,21 @@ export default function DeptHeadDashboardPage() {
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="rounded-2xl border border-border bg-card p-4 shadow-sm">
               <div className="flex items-center justify-between">
-                <p className="text-xs font-medium text-muted-foreground">รายวิชาทั้งหมดในกลุ่มสาระฯ</p>
+                <p className="text-xs font-medium text-muted-foreground">{t.deptHead.kpiTotalCourses}</p>
                 <div className="rounded-xl p-2 bg-brand-50 text-brand-600 dark:bg-brand-950/50 dark:text-brand-400">
                   <BookOpen className="w-4 h-4" />
                 </div>
               </div>
               <div className="mt-2 flex items-baseline gap-2">
                 <span className="text-2xl font-bold tracking-tight text-foreground">{stats.total}</span>
-                <span className="text-xs text-muted-foreground">วิชา</span>
               </div>
               <p className="mt-1 text-[11px] text-muted-foreground">
-                รอตรวจรับรองทั้งหมด <strong className="text-amber-600 dark:text-amber-400">{stats.totalWaiting}</strong> ครั้ง
+                {t.deptHead.kpiPendingReview}: <strong className="text-amber-600 dark:text-amber-400">{stats.totalWaiting}</strong>
               </p>
               {stats.unlockRequestedCount > 0 && (
                 <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-xs font-semibold bg-amber-100 text-amber-800 dark:bg-amber-950/70 dark:text-amber-300 border border-amber-300 dark:border-amber-700 animate-pulse">
                   <Bell className="w-3.5 h-3.5 text-amber-600 dark:text-amber-400" />
-                  <span>ขอปลดล็อกแก้ไข {stats.unlockRequestedCount} รายการ</span>
+                  <span>{t.deptHead.kpiUnlockRequests}: {stats.unlockRequestedCount}</span>
                 </div>
               )}
             </div>
@@ -627,11 +628,11 @@ export default function DeptHeadDashboardPage() {
                     className="bg-transparent text-foreground font-semibold focus:outline-none cursor-pointer"
                   >
                     <option value="ALL">ทุกสถานะ</option>
-                    <option value="UNLOCK_REQUEST">🔔 มีคำขอปลดล็อกแก้ไข</option>
-                    <option value="WAITING_REVIEW">รอตรวจรับรอง (มีงานค้าง)</option>
-                    <option value="APPROVED">รับรองแล้ว</option>
-                    <option value="REVISE">ส่งกลับให้แก้ไข</option>
-                    <option value="NOT_SUBMITTED">ยังไม่ส่งตรวจ</option>
+                    <option value="UNLOCK_REQUEST">🔔 {t.deptHead.kpiUnlockRequests}</option>
+                    <option value="WAITING_REVIEW">{t.deptHead.kpiPendingReview}</option>
+                    <option value="APPROVED">{t.deptHead.kpiApproved}</option>
+                    <option value="REVISE">{t.deptHead.kpiRevise}</option>
+                    <option value="NOT_SUBMITTED">{t.status.pending}</option>
                   </select>
                 </div>
               </div>
@@ -642,7 +643,7 @@ export default function DeptHeadDashboardPage() {
                   <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
                   <input
                     type="text"
-                    placeholder="ค้นหารหัส, ชื่อวิชา, ครู..."
+                    placeholder={t.deptHead.searchPlaceholder}
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-all"
@@ -674,10 +675,10 @@ export default function DeptHeadDashboardPage() {
             <div className="p-4 border-b border-border flex items-center justify-between">
               <div>
                 <h3 className="text-sm font-bold text-foreground">
-                  รายการวิชาในกลุ่มสาระฯ ({filteredCourses.length} รายการ)
+                  {t.deptHead.pageTitle} ({formatMsg(t.common.itemsCount, { count: filteredCourses.length })})
                 </h3>
                 <p className="text-xs text-muted-foreground">
-                  คลิกที่ปุ่ม &quot;ตรวจรับรอง&quot; เพื่ออนุมัติคะแนน หรือคลิก &quot;ดูสมุดคะแนน&quot; เพื่อตรวจสอบตารางคะแนนแบบละเอียด
+                  {t.deptHead.pageDesc}
                 </p>
               </div>
             </div>
@@ -685,15 +686,12 @@ export default function DeptHeadDashboardPage() {
             {isLoading ? (
               <div className="py-20 text-center">
                 <RefreshCw className="w-8 h-8 mx-auto text-brand-500 animate-spin mb-3" />
-                <p className="text-xs text-muted-foreground">กำลังโหลดรายวิชาและข้อมูลการส่งตรวจ...</p>
+                <p className="text-xs text-muted-foreground">{t.common.loading}</p>
               </div>
             ) : filteredCourses.length === 0 ? (
               <div className="py-16 text-center">
                 <BookOpen className="w-12 h-12 mx-auto text-muted-foreground/40 mb-3" />
-                <p className="text-sm font-semibold text-foreground">ไม่พบรายวิชาที่ตรงตามเงื่อนไข</p>
-                <p className="text-xs text-muted-foreground mt-1">
-                  ลองเปลี่ยนเงื่อนไขการค้นหา หรือสลับกลุ่มสาระการเรียนรู้
-                </p>
+                <p className="text-sm font-semibold text-foreground">{t.deptHead.noCoursesFound}</p>
               </div>
             ) : (
               <div className="overflow-x-auto">
@@ -701,13 +699,13 @@ export default function DeptHeadDashboardPage() {
                   <thead>
                     <tr className="border-b border-border bg-muted/40 text-muted-foreground font-semibold">
                       <th className="py-3 px-4 w-12 text-center">#</th>
-                      <th className="py-3 px-4 min-w-[200px]">รหัสวิชา / ชื่อวิชา</th>
-                      <th className="py-3 px-4 min-w-[150px]">ครูผู้สอน</th>
-                      <th className="py-3 px-4 min-w-[140px]">ห้องเรียน / นร.</th>
-                      <th className="py-3 px-4 text-center min-w-[130px]">ระยะ 1: ก่อนกลางภาค</th>
-                      <th className="py-3 px-4 text-center min-w-[130px]">ระยะ 2: กลางภาค</th>
-                      <th className="py-3 px-4 text-center min-w-[130px]">ระยะ 3: ปลายภาค</th>
-                      <th className="py-3 px-4 text-right min-w-[160px]">การจัดการ</th>
+                      <th className="py-3 px-4 min-w-[200px]">{t.deptHead.colCourse}</th>
+                      <th className="py-3 px-4 min-w-[150px]">{t.deptHead.colTeacher}</th>
+                      <th className="py-3 px-4 min-w-[140px]">{t.common.room}</th>
+                      <th className="py-3 px-4 text-center min-w-[130px]">{t.deptHead.colPhase1}</th>
+                      <th className="py-3 px-4 text-center min-w-[130px]">{t.deptHead.colPhase2}</th>
+                      <th className="py-3 px-4 text-center min-w-[130px]">{t.deptHead.colPhase3}</th>
+                      <th className="py-3 px-4 text-right min-w-[160px]">{t.deptHead.colActions}</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-border">
@@ -993,7 +991,7 @@ export default function DeptHeadDashboardPage() {
                               className="flex-1 py-2 px-3 rounded-xl text-xs font-semibold bg-emerald-600 hover:bg-emerald-700 text-white shadow-sm flex items-center justify-center gap-1.5 disabled:opacity-50 transition-colors"
                             >
                               <Unlock className="w-3.5 h-3.5" />
-                              อนุมัติปลดล็อกแก้ไข
+                              {t.deptHead.btnApproveUnlock}
                             </button>
                             <button
                               type="button"
@@ -1001,7 +999,7 @@ export default function DeptHeadDashboardPage() {
                               onClick={() => handleRejectUnlock(selectedCourse.course.id, selectedRound)}
                               className="py-2 px-3 rounded-xl text-xs font-semibold bg-card border border-border hover:bg-rose-50 hover:text-rose-600 dark:hover:bg-rose-950/40 dark:hover:text-rose-300 text-muted-foreground transition-colors"
                             >
-                              ปฏิเสธคำขอ
+                              {t.deptHead.btnRejectUnlock}
                             </button>
                           </div>
                         </div>
@@ -1061,7 +1059,7 @@ export default function DeptHeadDashboardPage() {
                       }`}
                     >
                       <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400" />
-                      <span>รับรองเรียบร้อย (อนุมัติ)</span>
+                      <span>{t.deptHead.btnApprove}</span>
                     </button>
 
                     <button
@@ -1074,7 +1072,7 @@ export default function DeptHeadDashboardPage() {
                       }`}
                     >
                       <RotateCcw className="w-5 h-5 text-rose-600 dark:text-rose-400" />
-                      <span>ส่งกลับให้แก้ไข (ปลดล็อก)</span>
+                      <span>{t.deptHead.btnRequestRevise}</span>
                     </button>
                   </div>
                   {reviewStatus === 'REVISE' && (
@@ -1089,22 +1087,15 @@ export default function DeptHeadDashboardPage() {
                 <div className="space-y-1.5">
                   <label className="text-xs font-semibold text-foreground flex items-center justify-between">
                     <span>
-                      หมายเหตุ / ข้อเสนอแนะ{' '}
-                      {reviewStatus === 'REVISE' && <span className="text-rose-500">* (จำเป็น)</span>}
-                    </span>
-                    <span className="text-[11px] text-muted-foreground font-normal">
-                      จะแสดงให้ครูผู้สอนเห็นในหน้าวิชา
+                      {t.deptHead.commentLabel}{' '}
+                      {reviewStatus === 'REVISE' && <span className="text-rose-500">* ({t.common.required})</span>}
                     </span>
                   </label>
                   <textarea
                     rows={3}
                     value={reviewComment}
                     onChange={(e) => setReviewComment(e.target.value)}
-                    placeholder={
-                      reviewStatus === 'REVISE'
-                        ? 'ระบุสิ่งที่ต้องปรับปรุงแก้ไข เช่น กรอกคะแนนช่องก่อนกลางภาคไม่ครบ หรือคะแนนเกินเต็ม...'
-                        : 'บันทึกข้อเสนอแนะเพิ่มเติม (ถ้ามี)...'
-                    }
+                    placeholder={t.deptHead.commentPlaceholder}
                     className="w-full p-3 text-xs rounded-2xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 resize-none transition-all"
                   />
                 </div>
@@ -1119,7 +1110,7 @@ export default function DeptHeadDashboardPage() {
                   className="inline-flex items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground font-medium underline-offset-4 hover:underline"
                 >
                   <Eye className="w-3.5 h-3.5" />
-                  เปิดดูคะแนนในแท็บใหม่
+                  {t.deptHead.btnOpenGradebook}
                 </Link>
 
                 <div className="flex items-center gap-2">
@@ -1128,7 +1119,7 @@ export default function DeptHeadDashboardPage() {
                     onClick={() => setReviewModalOpen(false)}
                     className="px-4 py-2 rounded-xl text-xs font-medium text-foreground bg-muted hover:bg-muted/80 transition-colors"
                   >
-                    ยกเลิก
+                    {t.common.cancel}
                   </button>
                   <button
                     type="button"
@@ -1143,12 +1134,12 @@ export default function DeptHeadDashboardPage() {
                     {isSubmittingReview ? (
                       <>
                         <RefreshCw className="w-3.5 h-3.5 animate-spin" />
-                        กำลังบันทึก...
+                        {t.common.saving}
                       </>
                     ) : (
                       <>
                         <CheckSquare className="w-3.5 h-3.5" />
-                        ยืนยันผลการตรวจ
+                        {locale === 'en' ? 'Confirm Review' : 'ยืนยันผลการตรวจ'}
                       </>
                     )}
                   </button>

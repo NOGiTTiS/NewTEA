@@ -7,6 +7,7 @@ import { fetchApi } from '@/lib/api'
 import { RoleGuard } from '@/components/role-guard'
 import { useSession } from '@/lib/auth-client'
 import { useBrandingStore } from '@/lib/branding-store'
+import { useT } from '@/lib/i18n'
 import { sortRooms } from '@/lib/utils'
 import {
   MemoCourseBundle,
@@ -86,6 +87,7 @@ export default function CourseFailingMemoPage() {
   const courseId = params?.id as string
   const { data: session } = useSession()
   const { schoolName, schoolAddress, siteLogo, directorTitle } = useBrandingStore()
+  const { t, locale } = useT()
 
   const [primaryCourse, setPrimaryCourse] = React.useState<CourseDetail | null>(null)
   const [bundlesById, setBundlesById] = React.useState<Record<string, MemoCourseBundle>>({})
@@ -322,7 +324,7 @@ export default function CourseFailingMemoPage() {
               <Link
                 href={`/courses/${courseId}`}
                 className="p-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground transition-all shrink-0"
-                title="กลับไปหน้าสมุดบันทึกคะแนน"
+                title={t.printToolbar.backToGradebook}
               >
                 <ArrowLeft className="w-4 h-4" />
               </Link>
@@ -330,11 +332,16 @@ export default function CourseFailingMemoPage() {
                 <div className="flex items-center gap-2 flex-wrap">
                   <h1 className="text-sm sm:text-base font-bold text-foreground truncate flex items-center gap-1.5">
                     <FileWarning className="w-4 h-4 text-rose-600 dark:text-rose-400 shrink-0" />
-                    <span>บันทึกข้อความชี้แจงเหตุผล 0 ร มส.</span>
+                    <span>{t.printToolbar.memoTitle}</span>
                   </h1>
                   <span className="px-2 py-0.5 rounded-full text-[11px] font-bold bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800">
-                    {visibleRows.length} คน
+                    {visibleRows.length}
                   </span>
+                  {locale === 'en' && (
+                    <span className="text-[11px] px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-medium">
+                      {t.printToolbar.officialThaiNote}
+                    </span>
+                  )}
                 </div>
                 {primaryCourse && (
                   <p className="text-xs text-muted-foreground truncate">
@@ -458,7 +465,7 @@ export default function CourseFailingMemoPage() {
                 className="flex items-center gap-1.5 px-3.5 py-1.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-bold shadow-xs shadow-brand-500/20 transition-all cursor-pointer"
               >
                 <Printer className="w-4 h-4 shrink-0" />
-                <span>พิมพ์ / บันทึก PDF</span>
+                <span>{t.printToolbar.printBtn}</span>
               </button>
             </div>
           </div>

@@ -31,6 +31,7 @@ import {
   resolveCourseAttachmentUrl
 } from '@/lib/attachment-utils'
 import { CourseAttachmentModal } from '@/components/course-attachment-modal'
+import { useT } from '@/lib/i18n'
 
 interface TeacherAssignment {
   id?: string
@@ -150,6 +151,7 @@ export default function PP5ReportPage() {
   const router = useRouter()
   const courseId = params?.id as string
   const { shortSystemName, schoolName, schoolAddress, siteLogo, directorName, directorTitle } = useBrandingStore()
+  const { t, locale } = useT()
 
   const [course, setCourse] = React.useState<CourseDetail | null>(null)
   const [rooms, setRooms] = React.useState<string[]>([])
@@ -364,7 +366,7 @@ export default function PP5ReportPage() {
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-foreground">
         <div className="w-12 h-12 rounded-full border-4 border-brand-500 border-t-transparent animate-spin mb-4" />
         <p className="text-sm font-semibold text-muted-foreground animate-pulse">
-          กำลังเตรียมข้อมูลเอกสาร ปพ.5 ตามระเบียบโรงเรียน...
+          {t.printToolbar.loadingDoc}
         </p>
       </div>
     )
@@ -373,13 +375,13 @@ export default function PP5ReportPage() {
   if (!course) {
     return (
       <div className="min-h-screen bg-background flex flex-col items-center justify-center p-6 text-foreground">
-        <p className="text-base font-bold text-destructive mb-4">ไม่พบข้อมูลรายวิชา</p>
+        <p className="text-base font-bold text-destructive mb-4">{t.gradebook.courseNotFound}</p>
         <button
           type="button"
           onClick={() => router.back()}
           className="px-4 py-2 rounded-xl bg-card border border-border text-xs font-semibold hover:bg-muted"
         >
-          กลับหน้าก่อนหน้า
+          {t.common.back}
         </button>
       </div>
     )
@@ -477,19 +479,21 @@ export default function PP5ReportPage() {
             <Link
               href={`/courses/${courseId}`}
               className="p-1.5 sm:p-2 rounded-xl border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-              title="กลับไปสมุดบันทึกคะแนน"
+              title={t.printToolbar.backToGradebook}
             >
               <ArrowLeft className="w-4 h-4 shrink-0" />
             </Link>
             <div>
-              <div className="flex items-center gap-2">
-                <span className="font-bold text-sm text-foreground">พิมพ์เล่มเอกสาร ปพ.5</span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span className="font-bold text-sm text-foreground">{t.printToolbar.pp5Title}</span>
                 <span className="px-2 py-0.5 rounded-full bg-brand-500/10 border border-brand-500/20 text-brand-600 dark:text-brand-400 font-mono text-[11px] font-bold">
                   {course.courseCode}
                 </span>
-                <span className="text-xs text-muted-foreground hidden md:inline">
-                  (รูปแบบมาตรฐาน รร.เตรียมอุดมศึกษา ภาคเหนือ)
-                </span>
+                {locale === 'en' && (
+                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-medium">
+                    {t.printToolbar.officialThaiNote}
+                  </span>
+                )}
               </div>
               <p className="text-xs text-muted-foreground truncate max-w-[280px] sm:max-w-md">
                 {course.courseName} • {course.department}
@@ -501,17 +505,17 @@ export default function PP5ReportPage() {
             {/* Scope / Room Selector */}
             <div className="flex items-center gap-1 sm:gap-1.5 bg-card border border-border rounded-xl px-2 py-1.5 sm:px-2.5 sm:py-1.5 text-xs">
               <Filter className="w-3.5 h-3.5 text-muted-foreground shrink-0" />
-              <label htmlFor="room-scope-filter" className="text-muted-foreground text-[11px] font-medium hidden sm:inline">โหมดห้องเรียน:</label>
+              <label htmlFor="room-scope-filter" className="text-muted-foreground text-[11px] font-medium hidden sm:inline">{t.printToolbar.roomScopeLabel}</label>
               <select
                 id="room-scope-filter"
                 value={selectedRoomScope}
                 onChange={(e) => setSelectedRoomScope(e.target.value)}
                 className="bg-transparent font-semibold text-foreground focus:outline-none cursor-pointer text-xs"
               >
-                <option value="ALL">★ พิมพ์ทั้งเล่ม (ทุกห้อง 1 - {activeRooms.length})</option>
+                <option value="ALL">★ {t.printToolbar.allRoomsOption} ({activeRooms.length})</option>
                 {activeRooms.map((r) => (
                   <option key={r} value={r}>
-                    พิมพ์เฉพาะห้อง ม.{r}
+                    {t.gradebook.roomTabPrefix} {r}
                   </option>
                 ))}
               </select>
@@ -525,8 +529,8 @@ export default function PP5ReportPage() {
               title="แนบไฟล์ PDF เวลาเรียน (StudentCare) หรือ รายงานผล SGS สำหรับ ปพ.5"
             >
               <Upload className="w-3.5 h-3.5 text-brand-500 shrink-0" />
-              <span className="hidden sm:inline">จัดการไฟล์แนบ ปพ.5</span>
-              <span className="sm:hidden">ไฟล์แนบ</span>
+              <span className="hidden sm:inline">{t.gradebook.btnAttachments}</span>
+              <span className="sm:hidden">{t.gradebook.btnAttachments}</span>
             </button>
 
             {/* Sections Selector Dropdown */}
@@ -591,8 +595,7 @@ export default function PP5ReportPage() {
             >
               <Printer className="w-4 h-4 shrink-0" />
               <span>
-                {pdfLoadingCount > 0 ? 'กำลังเรนเดอร์ PDF...' : 'พิมพ์ ปพ.5'}
-                {pdfLoadingCount === 0 && <span className="hidden sm:inline"> / บันทึก PDF</span>}
+                {pdfLoadingCount > 0 ? t.printToolbar.loadingDoc : t.printToolbar.printBtn}
               </span>
             </button>
           </div>

@@ -10,6 +10,7 @@ import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { normalizeAcademicCourse, toSafeArray, toSafeNumber } from '@/lib/academic-utils'
 import { useSession } from '@/lib/auth-client'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   FileSpreadsheet,
   Search,
@@ -125,6 +126,7 @@ const DEFAULT_ACADEMIC_STATS: AcademicStats = {
 }
 
 export default function AcademicOverviewPage() {
+  const { t } = useT()
   const { data: session } = useSession()
   const user = session?.user as { role?: string; department?: string; name?: string } | undefined
   const userRole = (user?.role || '').toUpperCase()
@@ -551,9 +553,9 @@ export default function AcademicOverviewPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC']}>
       <DashboardShell
-        title="ศูนย์ข้อมูลวิชาการและรายงานผู้บริหาร"
-        description="ติดตามการส่งผลการเรียน 3 ระยะ สถิติผลสัมฤทธิ์ทางการเรียน กลุ่มเฝ้าระวัง และรายงานเสนอผู้บริหาร"
-        badge={`${stats.totalCourses} วิชา`}
+        title={t.academic.pageTitle}
+        description={t.academic.pageDesc}
+        badge={formatMsg(t.courses.myCoursesCount, { count: stats.totalCourses })}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -561,20 +563,20 @@ export default function AcademicOverviewPage() {
               onClick={handleOpenBriefing}
               disabled={isLoadingBriefing}
               className="flex items-center gap-1.5 px-3 py-1.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold transition-all shadow-sm cursor-pointer shrink-0"
-              title="เปิดรายงานสรุปผู้บริหารและสั่งพิมพ์ A4"
+              title={t.academic.btnExecutiveBriefing}
             >
               <FileText className="w-3.5 h-3.5" />
-              <span>{isLoadingBriefing ? 'กำลังเตรียมเอกสาร...' : 'พิมพ์สรุปผู้บริหาร (A4)'}</span>
+              <span>{isLoadingBriefing ? t.common.loading : t.academic.btnExecutiveBriefing}</span>
             </button>
             <button
               type="button"
               onClick={() => loadOverview()}
               disabled={isLoading}
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0"
-              title="รีเฟรชข้อมูล"
+              title={t.common.refresh}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">รีเฟรช</span>
+              <span className="hidden sm:inline">{t.common.refresh}</span>
             </button>
           </div>
         }
@@ -592,7 +594,7 @@ export default function AcademicOverviewPage() {
               }`}
             >
               <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>TEA68 Grid (ติดตามส่งตรวจ)</span>
+              <span>{t.academic.tabGrid}</span>
             </button>
 
             <button
@@ -605,7 +607,7 @@ export default function AcademicOverviewPage() {
               }`}
             >
               <TrendingUp className="w-3.5 h-3.5" />
-              <span>สถิติผลสัมฤทธิ์ (Grade Analytics)</span>
+              <span>{t.academic.tabPerformance}</span>
             </button>
 
             <button
@@ -618,7 +620,7 @@ export default function AcademicOverviewPage() {
               }`}
             >
               <AlertTriangle className="w-3.5 h-3.5" />
-              <span>นักเรียนเฝ้าระวัง (0/ร/มส)</span>
+              <span>{t.academic.tabAtRisk}</span>
             </button>
 
             <button
@@ -631,7 +633,7 @@ export default function AcademicOverviewPage() {
               }`}
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>ติดตามครูค้างส่ง (Compliance)</span>
+              <span>{t.academic.tabCompliance}</span>
             </button>
           </div>
 

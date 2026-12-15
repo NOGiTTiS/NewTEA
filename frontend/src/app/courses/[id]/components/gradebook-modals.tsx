@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { AlertTriangle, ClipboardCopy, X } from 'lucide-react'
 import { AutoSGSExportMode } from '@/lib/calculation-engine'
+import { formatMsg, useT } from '@/lib/i18n'
 
 interface AutoSgsRoomModalProps {
   isOpen: boolean
@@ -25,6 +26,7 @@ export function AutoSgsRoomModal({
   onExportAllRooms,
   onClose
 }: AutoSgsRoomModalProps) {
+  const { t } = useT()
   if (!isOpen) return null
 
   return (
@@ -37,16 +39,16 @@ export function AutoSgsRoomModal({
             </div>
             <div>
               <h3 className="font-bold text-base text-foreground leading-tight">
-                เลือกห้องเรียนสำหรับ AutoSGS
+                {t.gradebook.autoSgsModalTitle}
               </h3>
               <p className="text-[11px] text-muted-foreground">
                 {pendingAutoSGSMode === 'SCORES_MIDTERM'
-                  ? 'โหมด: คะแนนก่อนกลางภาค + กลางภาค'
+                  ? t.gradebook.btnCopySgsMidterm
                   : pendingAutoSGSMode === 'SCORES_FINAL'
-                  ? 'โหมด: คะแนนหลังกลางภาค + ปลายภาค'
+                  ? t.gradebook.btnCopySgsFinal
                   : pendingAutoSGSMode === 'DESIRABLE'
-                  ? 'โหมด: คุณลักษณะอันพึงประสงค์ (8 ช่อง)'
-                  : 'โหมด: การอ่าน คิดวิเคราะห์ และเขียน (5 ช่อง)'}
+                  ? t.gradebook.btnCopySgsTraits
+                  : t.gradebook.btnCopySgsReading}
               </p>
             </div>
           </div>
@@ -62,16 +64,16 @@ export function AutoSgsRoomModal({
         <div className="p-3 rounded-xl bg-amber-50 dark:bg-amber-950/40 border border-amber-300 dark:border-amber-800 text-[11px] text-amber-900 dark:text-amber-200 space-y-1">
           <div className="font-bold flex items-center gap-1.5">
             <AlertTriangle className="w-3.5 h-3.5 shrink-0 text-amber-600 dark:text-amber-400" />
-            <span>คำเตือน: ระบบ SGS บันทึกผลการเรียนทีละห้องเรียน</span>
+            <span>{t.gradebook.autoSgsModalTitle}</span>
           </div>
           <p className="leading-relaxed">
-            เนื่องจากท่านกำลังเลือกแท็บ <strong>&quot;รวมทุกห้อง (ALL)&quot;</strong> การคัดลอกนักเรียนทั้งหมด ({totalStudents} คน) จะทำให้คะแนนพิมพ์ล้นออกนอกตารางในเว็บ SGS กรุณาเลือกห้องเรียนที่ท่านเปิดอยู่ใน SGS:
+            {t.gradebook.autoSgsModalDesc} ({formatMsg(t.common.studentsCount, { count: totalStudents })})
           </p>
         </div>
 
         <div className="space-y-2">
           <label className="font-semibold text-xs text-foreground block">
-            คลิกเลือกห้องเรียนเพื่อคัดลอกลง Clipboard ทันที:
+            {t.gradebook.autoSgsSelectRoom}
           </label>
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 max-h-56 overflow-y-auto p-1">
             {rooms.map((roomId) => {
@@ -84,10 +86,10 @@ export function AutoSgsRoomModal({
                   className="flex flex-col items-center justify-center p-3 rounded-xl border border-border bg-card hover:border-brand-500 hover:bg-brand-50/50 dark:hover:bg-brand-950/40 transition-all cursor-pointer text-center group"
                 >
                   <span className="font-bold text-sm text-foreground group-hover:text-brand-600 dark:group-hover:text-brand-400">
-                    ห้อง {roomId}
+                    {t.gradebook.roomTabPrefix} {roomId}
                   </span>
                   <span className="text-[10px] text-muted-foreground">
-                    {roomStudentCount} คน
+                    {formatMsg(t.common.studentsCount, { count: roomStudentCount })}
                   </span>
                 </button>
               )
@@ -100,16 +102,15 @@ export function AutoSgsRoomModal({
             type="button"
             onClick={onExportAllRooms}
             className="text-[11px] text-muted-foreground hover:text-foreground underline decoration-dotted transition-colors cursor-pointer"
-            title="คัดลอกนักเรียนครบทุกคนเพื่อสำรองข้อมูลภายนอก"
           >
-            ยืนยันคัดลอกรวมทุกห้อง ({totalStudents} คน)
+            {t.gradebook.autoSgsExportAll} ({formatMsg(t.common.studentsCount, { count: totalStudents })})
           </button>
           <button
             type="button"
             onClick={onClose}
             className="px-3.5 py-1.5 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
           >
-            ปิดหน้าต่าง
+            {t.common.close}
           </button>
         </div>
       </div>

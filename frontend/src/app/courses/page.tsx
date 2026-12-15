@@ -10,6 +10,7 @@ import { fetchApi } from '@/lib/api'
 import { DEPARTMENTS } from '@/lib/constants'
 import { sortRooms } from '@/lib/utils'
 import { useSession } from '@/lib/auth-client'
+import { formatMsg, getDepartmentLabel, useT } from '@/lib/i18n'
 import {
   BookOpen,
   Plus,
@@ -88,6 +89,7 @@ const STANDARD_ELECTIVES = [
 
 export default function CoursesManagementPage() {
   useSession()
+  const { t, locale } = useT()
   const [courses, setCourses] = React.useState<CourseSummary[]>([])
   const [allTeachers, setAllTeachers] = React.useState<TeacherUser[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
@@ -618,9 +620,9 @@ export default function CoursesManagementPage() {
   return (
     <RoleGuard>
       <DashboardShell
-        title="รายวิชาและบันทึกคะแนน"
-        description="ระบบจัดการรายวิชา ตารางกรอกคะแนนแยกแท็บรายห้อง และคำนวณเกรดอัตโนมัติ"
-        badge={`${courses.length} วิชา`}
+        title={t.courses.pageTitle}
+        description={t.courses.pageDesc}
+        badge={formatMsg(t.courses.myCoursesCount, { count: courses.length })}
         actions={
           <button
             type="button"
@@ -631,8 +633,8 @@ export default function CoursesManagementPage() {
           className="flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
         >
           <Plus className="w-4 h-4 shrink-0" />
-          <span className="hidden sm:inline">สร้างรายวิชาใหม่</span>
-          <span className="sm:hidden">สร้างวิชา</span>
+          <span className="hidden sm:inline">{t.courses.createCourseBtn}</span>
+          <span className="sm:hidden">{t.common.add}</span>
         </button>
       }
     >
@@ -653,7 +655,7 @@ export default function CoursesManagementPage() {
               }`}
             >
               <BookOpen className="w-4 h-4" />
-              <span>รายวิชาของฉัน</span>
+              <span>{locale === 'en' ? 'My Courses' : 'รายวิชาของฉัน'}</span>
               <span
                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                   scope === 'my'
@@ -678,7 +680,7 @@ export default function CoursesManagementPage() {
               }`}
             >
               <Layers className="w-4 h-4" />
-              <span>รายวิชาทั้งหมดในโรงเรียน</span>
+              <span>{locale === 'en' ? 'All School Courses' : 'รายวิชาทั้งหมดในโรงเรียน'}</span>
               <span
                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                   scope === 'all'
@@ -696,7 +698,7 @@ export default function CoursesManagementPage() {
             <div className="flex items-center gap-2 px-3 py-2 rounded-xl border border-border bg-card shadow-2xs self-start sm:self-auto">
               <Calendar className="w-4 h-4 text-brand-500 shrink-0" />
               <label htmlFor="term-select" className="text-xs font-semibold text-muted-foreground whitespace-nowrap">
-                ภาคเรียน:
+                {t.courses.term}:
               </label>
               <select
                 id="term-select"
@@ -707,9 +709,9 @@ export default function CoursesManagementPage() {
                 }}
                 className="text-xs font-bold text-foreground bg-transparent focus:outline-none cursor-pointer"
               >
-                {terms.map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.semester}/{t.year} {t.isActive ? '★ (ปัจจุบัน)' : ''}
+                {terms.map((termItem) => (
+                  <option key={termItem.id} value={termItem.id}>
+                    {termItem.semester}/{termItem.year} {termItem.isActive ? `★ (${t.common.activeTerm})` : ''}
                   </option>
                 ))}
               </select>
@@ -723,7 +725,7 @@ export default function CoursesManagementPage() {
             <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
-              placeholder="ค้นหารหัสวิชา, ชื่อวิชา..."
+              placeholder={t.courses.searchPlaceholder}
               value={searchQuery}
               onChange={(e) => {
                 setSearchQuery(e.target.value)
@@ -742,10 +744,10 @@ export default function CoursesManagementPage() {
               }}
               className="w-full px-3 py-2 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 focus:border-brand-500 transition-all"
             >
-              <option value="">ทุกกลุ่มสาระการเรียนรู้</option>
+              <option value="">{t.courses.filterAllDepts}</option>
               {DEPARTMENTS.map((dept) => (
                 <option key={dept} value={dept}>
-                  {dept}
+                  {getDepartmentLabel(dept, locale)}
                 </option>
               ))}
             </select>
@@ -781,7 +783,7 @@ export default function CoursesManagementPage() {
                         </span>
                       )}
                       <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full border border-border bg-muted/60 text-muted-foreground">
-                        {course.courseType === 'BASIC' ? 'พื้นฐาน' : 'เพิ่มเติม'}
+                        {course.courseType === 'BASIC' ? t.courses.typeCore : t.courses.typeElective}
                       </span>
                     </div>
                   </div>
@@ -789,7 +791,7 @@ export default function CoursesManagementPage() {
                   {/* Department */}
                   <div className="text-xs text-muted-foreground flex items-center gap-1.5">
                     <GraduationCap className="w-3.5 h-3.5 shrink-0 text-brand-500" />
-                    <span className="truncate">{course.department || 'ไม่ระบุกลุ่มสาระ'}</span>
+                    <span className="truncate">{course.department ? getDepartmentLabel(course.department, locale) : t.profile.notAssignedDept}</span>
                   </div>
 
                   {/* Target Rooms & Students Count */}
@@ -797,11 +799,11 @@ export default function CoursesManagementPage() {
                     <div className="flex items-center justify-between text-muted-foreground">
                       <span className="flex items-center gap-1">
                         <Clock className="w-3.5 h-3.5 text-brand-500" />
-                        {course.credits} หน่วยกิต ({course.totalHours} คาบ)
+                        {course.credits} {t.courses.credits} ({course.totalHours} {locale === 'en' ? 'hrs' : 'คาบ'})
                       </span>
                       <span className="flex items-center gap-1 font-semibold text-foreground">
                         <Users className="w-3.5 h-3.5 text-brand-500" />
-                        {course.enrolledCount} คน
+                        {formatMsg(t.common.studentsCount, { count: course.enrolledCount })}
                       </span>
                     </div>
 
@@ -863,7 +865,7 @@ export default function CoursesManagementPage() {
                     }`}
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 shrink-0" />
-                    <span>{canEdit ? 'บันทึกคะแนน' : 'ดูตารางคะแนน'}</span>
+                    <span>{canEdit ? t.courses.openGradebook : (locale === 'en' ? 'View Gradebook' : 'ดูตารางคะแนน')}</span>
                     <ArrowRight className="w-3.5 h-3.5 shrink-0" />
                   </Link>
 
@@ -872,7 +874,7 @@ export default function CoursesManagementPage() {
                     target="_blank"
                     rel="noopener noreferrer"
                     className="p-2 rounded-xl border border-border bg-card hover:bg-muted text-muted-foreground hover:text-brand-600 dark:hover:text-brand-400 transition-all cursor-pointer"
-                    title="พิมพ์เล่ม ปพ.5 (PDF)"
+                    title={t.courses.printPp5}
                   >
                     <Printer className="w-3.5 h-3.5 shrink-0" />
                   </Link>
@@ -883,7 +885,7 @@ export default function CoursesManagementPage() {
                         type="button"
                         onClick={() => handleOpenEditModal(course)}
                         className="p-2 rounded-xl border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-                        title="แก้ไขข้อมูลรายวิชา"
+                        title={t.courses.editCourse}
                       >
                         <Edit2 className="w-3.5 h-3.5 shrink-0" />
                       </button>
@@ -895,7 +897,7 @@ export default function CoursesManagementPage() {
                           setIsDeleteModalOpen(true)
                         }}
                         className="p-2 rounded-xl border border-border hover:bg-red-500/10 hover:border-red-500/30 text-muted-foreground hover:text-red-600 transition-all cursor-pointer"
-                        title="ลบรายวิชา"
+                        title={t.courses.deleteCourse}
                       >
                         <Trash2 className="w-3.5 h-3.5 shrink-0" />
                       </button>
@@ -930,14 +932,10 @@ export default function CoursesManagementPage() {
             </div>
             <div className="space-y-1.5">
               <h3 className="font-bold text-base text-foreground">
-                {scope === 'my'
-                  ? 'ยังไม่มีรายวิชาที่ท่านสอนในภาคเรียนนี้'
-                  : 'ไม่พบรายวิชาที่ตรงกับเงื่อนไขการค้นหา'}
+                {t.courses.noCoursesTitle}
               </h3>
               <p className="text-xs text-muted-foreground max-w-md mx-auto leading-relaxed">
-                {scope === 'my'
-                  ? 'เริ่มต้นสร้างรายวิชาใหม่ กำหนดห้องเรียนและสัดส่วนคะแนน หรือขอให้ครูผู้สอนท่านอื่นเพิ่มท่านเป็นครูร่วมสอน'
-                  : 'ลองเปลี่ยนคำค้นหา หรือเลือกตัวกรองกลุ่มสาระการเรียนรู้อื่น'}
+                {t.courses.noCoursesDesc}
               </p>
             </div>
             {scope === 'my' && (
@@ -950,7 +948,7 @@ export default function CoursesManagementPage() {
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer"
               >
                 <Plus className="w-4 h-4 shrink-0" />
-                <span>สร้างรายวิชาใหม่</span>
+                <span>{t.courses.createCourseBtn}</span>
               </button>
             )}
           </div>
@@ -964,7 +962,7 @@ export default function CoursesManagementPage() {
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-bold text-base text-foreground flex items-center gap-2">
                 <BookOpen className="w-5 h-5 text-brand-500 shrink-0" />
-                สร้างรายวิชาใหม่ (New Course Setup)
+                {t.courses.modalCreateTitle}
               </h3>
               <button
                 type="button"
@@ -979,10 +977,10 @@ export default function CoursesManagementPage() {
               {/* Row 1: Code & Name */}
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-muted-foreground mb-1 font-medium">รหัสวิชา *</label>
+                  <label className="block text-muted-foreground mb-1 font-medium">{t.courses.courseCode} *</label>
                   <input
                     type="text"
-                    placeholder="เช่น ท31101, ค32101"
+                    placeholder={t.courses.courseCodePlaceholder}
                     value={courseCode}
                     onChange={(e) => setCourseCode(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground font-mono font-semibold focus:outline-none focus:ring-2 focus:ring-brand-500/30"
@@ -990,10 +988,10 @@ export default function CoursesManagementPage() {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-muted-foreground mb-1 font-medium">ชื่อรายวิชา *</label>
+                  <label className="block text-muted-foreground mb-1 font-medium">{t.courses.courseName} *</label>
                   <input
                     type="text"
-                    placeholder="เช่น ภาษาไทยพื้นฐาน 1, ฟุตบอล"
+                    placeholder={t.courses.courseNamePlaceholder}
                     value={courseName}
                     onChange={(e) => setCourseName(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
@@ -1005,7 +1003,7 @@ export default function CoursesManagementPage() {
               {/* Row 2: Credits & Hours & Type */}
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-muted-foreground mb-1 font-medium">หน่วยกิต *</label>
+                  <label className="block text-muted-foreground mb-1 font-medium">{t.courses.credits} *</label>
                   <input
                     type="number"
                     step="0.5"
@@ -1042,7 +1040,7 @@ export default function CoursesManagementPage() {
 
               {/* Row 3: Department */}
               <div>
-                <label className="block text-muted-foreground mb-1 font-medium">กลุ่มสาระการเรียนรู้ *</label>
+                <label className="block text-muted-foreground mb-1 font-medium">{t.courses.department} *</label>
                 <select
                   value={department}
                   onChange={(e) => setDepartment(e.target.value)}
@@ -1050,7 +1048,7 @@ export default function CoursesManagementPage() {
                 >
                   {DEPARTMENTS.map((dept) => (
                     <option key={dept} value={dept}>
-                      {dept}
+                      {getDepartmentLabel(dept, locale)}
                     </option>
                   ))}
                 </select>
@@ -1197,14 +1195,14 @@ export default function CoursesManagementPage() {
                   onClick={() => setIsCreateModalOpen(false)}
                   className="px-4 py-2 rounded-xl border border-border hover:bg-muted font-medium transition-all"
                 >
-                  ยกเลิก
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={isCreating}
                   className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
                 >
-                  {isCreating ? 'กำลังดึงนักเรียนและสร้างรายวิชา...' : 'สร้างรายวิชา'}
+                  {isCreating ? t.common.saving : t.courses.createCourseBtn}
                 </button>
               </div>
             </form>
@@ -1219,7 +1217,7 @@ export default function CoursesManagementPage() {
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-bold text-base text-foreground flex items-center gap-2">
                 <UserPlus className="w-5 h-5 text-brand-500 shrink-0" />
-                ครูผู้สอนร่วม ({selectedCourseForCoTeachers.courseCode})
+                {t.courses.coTeachers} ({selectedCourseForCoTeachers.courseCode})
               </h3>
               <button
                 type="button"
@@ -1242,7 +1240,7 @@ export default function CoursesManagementPage() {
                           <span>{ct.user.name}</span>
                           {ct.isPrimary && (
                             <span className="text-[10px] bg-brand-100 dark:bg-brand-950 text-brand-700 dark:text-brand-300 px-1.5 py-0.2 rounded font-semibold">
-                              ผู้สอนหลัก
+                              {t.courses.ownerBadge}
                             </span>
                           )}
                         </div>
@@ -1261,7 +1259,7 @@ export default function CoursesManagementPage() {
                               ? 'bg-brand-500 text-white shadow-xs'
                               : 'hover:bg-muted text-muted-foreground hover:text-foreground'
                           }`}
-                          title="แก้ไขห้องที่รับผิดชอบ"
+                          title={t.courses.assignedRooms}
                         >
                           <Edit2 className="w-3.5 h-3.5 shrink-0" />
                         </button>
@@ -1271,7 +1269,7 @@ export default function CoursesManagementPage() {
                             type="button"
                             onClick={() => handleRemoveCoTeacher(selectedCourseForCoTeachers.id, ct.id)}
                             className="p-1.5 rounded-lg hover:bg-red-500/10 text-muted-foreground hover:text-red-600 transition-all cursor-pointer"
-                            title="ถอนครูร่วมสอน"
+                            title={t.courses.removeCoTeacher}
                           >
                             <Trash2 className="w-3.5 h-3.5 shrink-0" />
                           </button>
@@ -1303,7 +1301,7 @@ export default function CoursesManagementPage() {
                     onClick={() => setEditingTeacherAssignmentId(null)}
                     className="text-[11px] text-muted-foreground hover:text-foreground cursor-pointer"
                   >
-                    ยกเลิก
+                    {t.common.cancel}
                   </button>
                 </div>
 
@@ -1505,7 +1503,7 @@ export default function CoursesManagementPage() {
                   disabled={!selectedTeacherId}
                   className="w-full py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50 mt-2"
                 >
-                  บันทึกครูร่วมสอน
+                  {t.courses.addCoTeacher}
                 </button>
               </div>
             )}
@@ -1520,7 +1518,7 @@ export default function CoursesManagementPage() {
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-bold text-base text-foreground flex items-center gap-2">
                 <Edit2 className="w-5 h-5 text-brand-500 shrink-0" />
-                แก้ไขข้อมูลรายวิชา ({editingCourse.courseCode})
+                {t.courses.modalEditTitle} ({editingCourse.courseCode})
               </h3>
               <button
                 type="button"
@@ -1534,7 +1532,7 @@ export default function CoursesManagementPage() {
             <form onSubmit={handleUpdateCourse} className="space-y-4 text-xs">
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-muted-foreground mb-1 font-medium">รหัสวิชา *</label>
+                  <label className="block text-muted-foreground mb-1 font-medium">{t.courses.courseCode} *</label>
                   <input
                     type="text"
                     value={editCourseCode}
@@ -1544,7 +1542,7 @@ export default function CoursesManagementPage() {
                   />
                 </div>
                 <div className="sm:col-span-2">
-                  <label className="block text-muted-foreground mb-1 font-medium">ชื่อรายวิชา *</label>
+                  <label className="block text-muted-foreground mb-1 font-medium">{t.courses.courseName} *</label>
                   <input
                     type="text"
                     value={editCourseName}
@@ -1557,7 +1555,7 @@ export default function CoursesManagementPage() {
 
               <div className="grid grid-cols-3 gap-3">
                 <div>
-                  <label className="block text-muted-foreground mb-1 font-medium">หน่วยกิต *</label>
+                  <label className="block text-muted-foreground mb-1 font-medium">{t.courses.credits} *</label>
                   <input
                     type="number"
                     step="0.5"
@@ -1584,20 +1582,20 @@ export default function CoursesManagementPage() {
                   />
                 </div>
                 <div>
-                  <label className="block text-muted-foreground mb-1 font-medium">ประเภทรายวิชา *</label>
+                  <label className="block text-muted-foreground mb-1 font-medium">{t.courses.courseType} *</label>
                   <select
                     value={editCourseType}
                     onChange={(e) => setEditCourseType(e.target.value)}
                     className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
                   >
-                    <option value="BASIC">รายวิชาพื้นฐาน</option>
-                    <option value="ADDITIONAL">รายวิชาเพิ่มเติม</option>
+                    <option value="BASIC">{t.courses.typeCore}</option>
+                    <option value="ADDITIONAL">{t.courses.typeElective}</option>
                   </select>
                 </div>
               </div>
 
               <div>
-                <label className="block text-muted-foreground mb-1 font-medium">กลุ่มสาระการเรียนรู้ *</label>
+                <label className="block text-muted-foreground mb-1 font-medium">{t.courses.department} *</label>
                 <select
                   value={editDepartment}
                   onChange={(e) => setEditDepartment(e.target.value)}
@@ -1605,14 +1603,14 @@ export default function CoursesManagementPage() {
                 >
                   {DEPARTMENTS.map((dept) => (
                     <option key={dept} value={dept}>
-                      {dept}
+                      {getDepartmentLabel(dept, locale)}
                     </option>
                   ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-muted-foreground mb-1 font-medium">คำอธิบายรายวิชา</label>
+                <label className="block text-muted-foreground mb-1 font-medium">{t.gradebook.courseDescLabel}</label>
                 <textarea
                   rows={3}
                   value={editDescription}
@@ -1627,14 +1625,14 @@ export default function CoursesManagementPage() {
                   onClick={() => setIsEditModalOpen(false)}
                   className="px-4 py-2 rounded-xl border border-border hover:bg-muted font-medium transition-all"
                 >
-                  ยกเลิก
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
                   disabled={isUpdating}
                   className="px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold shadow-xs transition-all cursor-pointer disabled:opacity-50"
                 >
-                  {isUpdating ? 'กำลังบันทึก...' : 'บันทึกการแก้ไข'}
+                  {isUpdating ? t.common.saving : t.common.save}
                 </button>
               </div>
             </form>
@@ -1651,12 +1649,12 @@ export default function CoursesManagementPage() {
             </div>
 
             <div className="text-center space-y-1">
-              <h3 className="font-bold text-base text-foreground">ยืนยันการลบรายวิชา</h3>
+              <h3 className="font-bold text-base text-foreground">{t.courses.deleteConfirmTitle}</h3>
               <p className="text-xs text-muted-foreground">
-                ต้องการลบรายวิชา <span className="font-bold text-foreground">{deletingCourse.courseCode} ({deletingCourse.courseName})</span> ใช่หรือไม่?
-              </p>
-              <p className="text-[11px] text-red-600 font-medium pt-1">
-                * ข้อมูลการลงทะเบียน คะแนน และการประเมินทั้งหมดในวิชานี้จะถูกลบถาวร
+                {formatMsg(t.courses.deleteConfirmDesc, {
+                  code: deletingCourse.courseCode,
+                  name: deletingCourse.courseName,
+                })}
               </p>
             </div>
 
@@ -1666,7 +1664,7 @@ export default function CoursesManagementPage() {
                 onClick={() => setIsDeleteModalOpen(false)}
                 className="px-4 py-2 rounded-xl border border-border hover:bg-muted text-xs font-medium transition-all"
               >
-                ยกเลิก
+                {t.common.cancel}
               </button>
               <button
                 type="button"
@@ -1674,7 +1672,7 @@ export default function CoursesManagementPage() {
                 disabled={isDeleting}
                 className="px-4 py-2 rounded-xl bg-red-600 hover:bg-red-700 text-white text-xs font-semibold shadow-xs transition-all disabled:opacity-50"
               >
-                {isDeleting ? 'กำลังลบ...' : 'ยืนยันลบรายวิชา'}
+                {isDeleting ? t.common.saving : t.courses.deleteCourse}
               </button>
             </div>
           </div>

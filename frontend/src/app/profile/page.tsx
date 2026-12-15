@@ -6,6 +6,7 @@ import { RoleGuard } from '@/components/role-guard'
 import { fetchApi } from '@/lib/api'
 import { DEPARTMENTS } from '@/lib/constants'
 import { authClient, useSession } from '@/lib/auth-client'
+import { getDepartmentLabel, getRoleLabel, useT } from '@/lib/i18n'
 import {
   User as UserIcon,
   Mail,
@@ -73,6 +74,7 @@ const ROLE_META: Record<string, { label: string, badgeClass: string }> = {
 
 export default function UserProfilePage() {
   const { refetch: refetchSession } = useSession()
+  const { t, locale } = useT()
   const [isLoading, setIsLoading] = React.useState(true)
   const [profile, setProfile] = React.useState<MeResponse | null>(null)
 
@@ -137,9 +139,9 @@ export default function UserProfilePage() {
       } catch {
         // Ignore session cache refresh failure
       }
-      toast.success(res.message || 'บันทึกข้อมูลโปรไฟล์สำเร็จ')
+      toast.success(res.message || t.profile.profileUpdated)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'ไม่สามารถบันทึกข้อมูลโปรไฟล์ได้'
+      const msg = err instanceof Error ? err.message : t.profile.profileUpdateErr
       toast.error(msg)
     } finally {
       setIsSavingProfile(false)
@@ -155,11 +157,11 @@ export default function UserProfilePage() {
       return
     }
     if (newPassword.length < 8) {
-      toast.error('รหัสผ่านใหม่ต้องมีอย่างน้อย 8 ตัวอักษร')
+      toast.error(t.profile.errPasswordShort)
       return
     }
     if (newPassword !== confirmPassword) {
-      toast.error('รหัสผ่านใหม่และยืนยันรหัสผ่านไม่ตรงกัน')
+      toast.error(t.profile.errPasswordMismatch)
       return
     }
 
@@ -187,9 +189,9 @@ export default function UserProfilePage() {
           activeSessionCount: 1
         }
       })
-      toast.success(res.message || 'เปลี่ยนรหัสผ่านเรียบร้อยแล้ว')
+      toast.success(res.message || t.profile.passwordChanged)
     } catch (err: unknown) {
-      const msg = err instanceof Error ? err.message : 'ไม่สามารถเปลี่ยนรหัสผ่านได้'
+      const msg = err instanceof Error ? err.message : t.profile.passwordChangeErr
       toast.error(msg)
     } finally {
       setIsSavingPassword(false)
@@ -199,6 +201,7 @@ export default function UserProfilePage() {
   const user = profile?.user
   const roleKey = (user?.role || 'TEACHER').toUpperCase()
   const roleMeta = ROLE_META[roleKey] || ROLE_META.TEACHER
+  const roleLabel = `${getRoleLabel(roleKey, locale)} (${roleKey})`
   const providers = profile?.providers || []
   const hasGoogle = providers.includes('google')
   const hasPassword = Boolean(profile?.hasPassword)
@@ -208,14 +211,14 @@ export default function UserProfilePage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC', 'DEPT_HEAD', 'ADVISOR', 'TEACHER']}>
       <DashboardShell
-        title="โปรไฟล์ผู้ใช้งาน"
-        description="จัดการข้อมูลส่วนตัว กลุ่มสาระการเรียนรู้ และความปลอดภัยของบัญชี"
+        title={t.profile.pageTitle}
+        description={t.profile.pageDesc}
       >
         <div className="max-w-4xl mx-auto space-y-6">
           {isLoading ? (
             <div className="bg-card border border-border rounded-2xl p-10 flex flex-col items-center justify-center gap-3 text-muted-foreground">
               <RefreshCw className="w-6 h-6 animate-spin text-brand-500" />
-              <p className="text-xs font-medium">กำลังโหลดข้อมูลโปรไฟล์...</p>
+              <p className="text-xs font-medium">{t.common.loading}</p>
             </div>
           ) : !user ? (
             <div className="bg-card border border-border rounded-2xl p-8 flex flex-col items-center gap-3 text-center">
@@ -255,7 +258,7 @@ export default function UserProfilePage() {
                       <div className="flex flex-wrap items-center gap-2 pt-1">
                         <span className={`inline-flex items-center gap-1 text-[11px] font-bold px-2.5 py-0.5 rounded-lg border ${roleMeta.badgeClass}`}>
                           <Shield className="w-3 h-3 shrink-0" />
-                          {roleMeta.label}
+                          {roleLabel}
                         </span>
                         {hasGoogle && (
                           <span className="inline-flex items-center gap-1 text-[11px] font-semibold px-2.5 py-0.5 rounded-lg bg-emerald-50 dark:bg-emerald-950/40 text-emerald-700 dark:text-emerald-300 border border-emerald-200 dark:border-emerald-800">
@@ -312,8 +315,8 @@ export default function UserProfilePage() {
                       <UserIcon className="w-4 h-4" />
                     </div>
                     <div>
-                      <h3 className="text-sm font-bold text-foreground">ข้อมูลส่วนตัว</h3>
-                      <p className="text-[11px] text-muted-foreground">แก้ไขชื่อ-สกุล และกลุ่มสาระการเรียนรู้ที่แสดงในเอกสาร ปพ.5</p>
+                      <h3 className="text-sm font-bold text-foreground">{t.profile.accountInfo}</h3>
+                      <p className="text-[11px] text-muted-foreground">{t.profile.pageDesc}</p>
                     </div>
                   </div>
                   <button
@@ -322,14 +325,14 @@ export default function UserProfilePage() {
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer disabled:opacity-50"
                   >
                     <Save className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isSavingProfile ? 'กำลังบันทึก...' : 'บันทึกข้อมูลส่วนตัว'}</span>
+                    <span>{isSavingProfile ? t.common.saving : t.profile.saveProfile}</span>
                   </button>
                 </div>
 
                 <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <div className="space-y-1.5">
                     <label htmlFor="profile-name" className="text-xs font-bold text-foreground">
-                      ชื่อ-สกุล <span className="text-rose-500">*</span>
+                      {t.profile.fullName} <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
                       <UserIcon className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
@@ -341,14 +344,14 @@ export default function UserProfilePage() {
                         value={name}
                         onChange={(e) => setName(e.target.value)}
                         className="w-full pl-9 pr-3.5 py-2 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-                        placeholder="ระบุชื่อ-สกุล"
+                        placeholder={t.profile.fullName}
                       />
                     </div>
                   </div>
 
                   <div className="space-y-1.5">
                     <label htmlFor="profile-department" className="text-xs font-bold text-foreground">
-                      กลุ่มสาระการเรียนรู้
+                      {t.profile.department}
                     </label>
                     <div className="relative">
                       <Building className="w-4 h-4 text-muted-foreground absolute left-3 top-1/2 -translate-y-1/2" />
@@ -358,11 +361,11 @@ export default function UserProfilePage() {
                         onChange={(e) => setDepartment(e.target.value)}
                         className="w-full pl-9 pr-3.5 py-2 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
                       >
-                        <option value="">-- ไม่ระบุ / ส่วนกลาง --</option>
+                        <option value="">-- {t.profile.notAssignedDept} --</option>
                         {customDept && <option value={customDept}>{customDept}</option>}
                         {DEPARTMENTS.map((dept) => (
                           <option key={dept} value={dept}>
-                            {dept}
+                            {getDepartmentLabel(dept, locale)}
                           </option>
                         ))}
                       </select>
@@ -370,7 +373,7 @@ export default function UserProfilePage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-muted-foreground">อีเมลบัญชี (ไม่สามารถแก้ไขเองได้)</label>
+                    <label className="text-xs font-bold text-muted-foreground">{t.profile.email}</label>
                     <input
                       type="email"
                       value={user.email}
@@ -380,10 +383,10 @@ export default function UserProfilePage() {
                   </div>
 
                   <div className="space-y-1.5">
-                    <label className="text-xs font-bold text-muted-foreground">บทบาทสิทธิ์ (กำหนดโดย SuperAdmin)</label>
+                    <label className="text-xs font-bold text-muted-foreground">{t.profile.role}</label>
                     <input
                       type="text"
-                      value={roleMeta.label}
+                      value={roleLabel}
                       disabled
                       className="w-full px-3.5 py-2 text-xs rounded-xl bg-muted/60 border border-border text-muted-foreground cursor-not-allowed"
                     />
@@ -400,12 +403,10 @@ export default function UserProfilePage() {
                     </div>
                     <div>
                       <h3 className="text-sm font-bold text-foreground">
-                        {hasPassword ? 'เปลี่ยนรหัสผ่าน' : 'ตั้งรหัสผ่านเสริมสำหรับบัญชี Google SSO'}
+                        {t.profile.changePasswordTitle}
                       </h3>
                       <p className="text-[11px] text-muted-foreground">
-                        {hasPassword
-                          ? 'เมื่อเปลี่ยนรหัสผ่าน ระบบจะออกจากระบบบนอุปกรณ์อื่นทั้งหมดโดยอัตโนมัติ'
-                          : 'บัญชีนี้เข้าสู่ระบบด้วย Google Workspace (@tn.ac.th) อยู่แล้ว สามารถตั้งรหัสผ่านเสริมเพื่อใช้ล็อกอินด้วยอีเมลได้'}
+                        {hasPassword ? t.profile.changePasswordDesc : t.profile.ssoPasswordHint}
                       </p>
                     </div>
                   </div>
@@ -415,7 +416,7 @@ export default function UserProfilePage() {
                     className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-foreground text-background hover:opacity-90 text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
                   >
                     <KeyRound className="w-3.5 h-3.5 shrink-0" />
-                    <span>{isSavingPassword ? 'กำลังบันทึก...' : hasPassword ? 'อัปเดตรหัสผ่าน' : 'ตั้งรหัสผ่าน'}</span>
+                    <span>{isSavingPassword ? t.profile.changingPassword : t.profile.changePasswordBtn}</span>
                   </button>
                 </div>
 
@@ -423,7 +424,7 @@ export default function UserProfilePage() {
                   {hasPassword && (
                     <div className="space-y-1.5">
                       <label htmlFor="current-password" className="text-xs font-bold text-foreground">
-                        รหัสผ่านปัจจุบัน <span className="text-rose-500">*</span>
+                        {t.profile.currentPassword} <span className="text-rose-500">*</span>
                       </label>
                       <div className="relative">
                         <input
@@ -450,7 +451,7 @@ export default function UserProfilePage() {
 
                   <div className="space-y-1.5">
                     <label htmlFor="new-password" className="text-xs font-bold text-foreground">
-                      รหัสผ่านใหม่ (อย่างน้อย 8 ตัว) <span className="text-rose-500">*</span>
+                      {t.profile.newPassword} <span className="text-rose-500">*</span>
                     </label>
                     <div className="relative">
                       <input
@@ -478,7 +479,7 @@ export default function UserProfilePage() {
 
                   <div className="space-y-1.5">
                     <label htmlFor="confirm-password" className="text-xs font-bold text-foreground">
-                      ยืนยันรหัสผ่านใหม่ <span className="text-rose-500">*</span>
+                      {t.profile.confirmPassword} <span className="text-rose-500">*</span>
                     </label>
                     <input
                       id="confirm-password"

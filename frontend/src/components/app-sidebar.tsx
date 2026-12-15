@@ -4,9 +4,11 @@ import * as React from 'react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { LanguageToggle } from '@/components/language-toggle'
 import { useSidebarStore } from '@/lib/sidebar-store'
 import { useBrandingStore } from '@/lib/branding-store'
 import { useSession, signOut } from '@/lib/auth-client'
+import { formatMsg, getRoleLabel, useT } from '@/lib/i18n'
 import {
   GraduationCap,
   Users,
@@ -49,6 +51,7 @@ export function AppSidebar() {
   const { isCollapsed, toggleCollapsed } = useSidebarStore()
   const { data: session } = useSession()
   const { systemName, shortSystemName, schoolName, siteLogo, siteCopyright } = useBrandingStore()
+  const { t, locale } = useT()
 
   const displaySystemName = shortSystemName || 'NewTEA'
   const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
@@ -75,10 +78,10 @@ export function AppSidebar() {
   const handleSignOut = async () => {
     try {
       await signOut()
-      toast.success('ออกจากระบบเรียบร้อยแล้ว')
+      toast.success(t.nav.signOutSuccess)
       window.location.href = '/'
     } catch {
-      toast.error('เกิดข้อผิดพลาดในการออกจากระบบ')
+      toast.error(t.nav.signOutError)
     }
   }
 
@@ -89,10 +92,10 @@ export function AppSidebar() {
 
     // 1. Overview group (Everyone)
     const overviewGroup: NavGroup = {
-      groupTitle: 'ภาพรวมระบบ',
+      groupTitle: t.nav.overviewGroup,
       items: [
         {
-          title: 'หน้าหลัก',
+          title: t.nav.home,
           href: '/',
           icon: LayoutDashboard
         }
@@ -105,14 +108,14 @@ export function AppSidebar() {
     // Show advisor dashboard for logged-in users
     if (isAdminOrAbove || userRole === 'ACADEMIC' || userRole === 'ADVISOR' || session?.user) {
       assessmentItems.push({
-        title: 'แดชบอร์ดครูที่ปรึกษา',
+        title: t.nav.advisorDashboard,
         href: '/advisor',
         icon: ShieldCheck
       })
     }
 
     assessmentItems.push({
-      title: 'รายวิชาและบันทึกคะแนน',
+      title: t.nav.coursesAndGrades,
       href: '/courses',
       icon: BookOpen
     })
@@ -120,7 +123,7 @@ export function AppSidebar() {
     // Show Dept Head Verification for SUPER_ADMIN, ADMIN, and DEPT_HEAD
     if (isAdminOrAbove || userRole === 'DEPT_HEAD') {
       assessmentItems.push({
-        title: 'ตรวจรับรองกลุ่มสาระฯ',
+        title: t.nav.deptHeadVerify,
         href: '/dept-head',
         icon: ClipboardCheck
       })
@@ -129,14 +132,14 @@ export function AppSidebar() {
     // Show Academic Overview for SUPER_ADMIN, ADMIN, and ACADEMIC
     if (isAdminOrAbove || userRole === 'ACADEMIC') {
       assessmentItems.push({
-        title: 'ติดตามภาพรวมวิชาการ (TEA68)',
+        title: t.nav.academicOverview,
         href: '/academic',
         icon: FileSpreadsheet
       })
     }
 
     const assessmentGroup: NavGroup = {
-      groupTitle: 'การวัดและประเมินผล',
+      groupTitle: t.nav.assessmentGroup,
       items: assessmentItems
     }
 
@@ -144,44 +147,44 @@ export function AppSidebar() {
     if (isAdminOrAbove) {
       const adminItems: NavItem[] = [
         {
-          title: 'จัดการผู้ใช้และสิทธิ์ (RBAC)',
+          title: t.nav.usersRbac,
           href: '/admin/users',
           icon: Users
         },
         {
-          title: 'บัญชีนักเรียน',
+          title: t.nav.students,
           href: '/admin/students',
           icon: GraduationCap
         },
         {
-          title: 'จัดการห้องเรียน',
+          title: t.nav.rooms,
           href: '/admin/rooms',
           icon: DoorOpen
         },
         {
-          title: 'ครูที่ปรึกษา',
+          title: t.nav.advisors,
           href: '/admin/advisors',
           icon: UserCheck
         },
         {
-          title: 'ปีการศึกษา & เดดไลน์',
+          title: t.nav.termsAndDeadlines,
           href: '/admin/terms',
           icon: CalendarDays
         },
         {
-          title: 'การตั้งค่าระบบ',
+          title: t.nav.settings,
           href: '/admin/settings',
           icon: Sliders
         },
         {
-          title: 'ทดสอบระบบ / ล้างข้อมูล',
+          title: t.nav.testingAndReset,
           href: '/admin/testing',
           icon: FlaskConical
         }
       ]
 
       const adminGroup: NavGroup = {
-        groupTitle: isSuperAdmin ? 'ผู้ดูแลระบบสูงสุด (Super Admin)' : 'การจัดการข้อมูลหลัก (Admin)',
+        groupTitle: isSuperAdmin ? t.nav.superAdminGroup : t.nav.adminGroup,
         items: adminItems
       }
       return [overviewGroup, adminGroup, assessmentGroup]
@@ -190,20 +193,20 @@ export function AppSidebar() {
     // 4. Academic Affairs Groups (without duplicating /academic from assessmentGroup)
     if (userRole === 'ACADEMIC') {
       const academicGroup: NavGroup = {
-        groupTitle: 'งานฝ่ายวิชาการ',
+        groupTitle: t.nav.academicAffairsGroup,
         items: [
           {
-            title: 'บัญชีนักเรียน',
+            title: t.nav.students,
             href: '/admin/students',
             icon: GraduationCap
           },
           {
-            title: 'ปีการศึกษา & เดดไลน์',
+            title: t.nav.termsAndDeadlines,
             href: '/admin/terms',
             icon: CalendarDays
           },
           {
-            title: 'ทดสอบระบบ / ล้างข้อมูล',
+            title: t.nav.testingAndReset,
             href: '/admin/testing',
             icon: FlaskConical
           }
@@ -214,7 +217,7 @@ export function AppSidebar() {
 
     // Default for TEACHER or Guest
     return [overviewGroup, assessmentGroup]
-  }, [userRole, session?.user])
+  }, [userRole, session?.user, t])
 
   const renderNavLinks = (collapsed: boolean) => (
     <div className={collapsed ? 'space-y-4' : 'space-y-6'}>
@@ -327,8 +330,8 @@ export function AppSidebar() {
               type="button"
               onClick={toggleCollapsed}
               className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-              title="ขยายแถบเมนู (Ctrl+B)"
-              aria-label="ขยายแถบเมนู"
+              title={t.nav.expandSidebar}
+              aria-label={t.nav.expandSidebar}
             >
               <PanelLeftOpen className="w-4 h-4 shrink-0" />
             </button>
@@ -369,8 +372,8 @@ export function AppSidebar() {
               type="button"
               onClick={toggleCollapsed}
               className="hidden lg:flex p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer shrink-0"
-              title="ย่อแถบเมนู (Ctrl+B)"
-              aria-label="ย่อแถบเมนู"
+              title={t.nav.collapseSidebar}
+              aria-label={t.nav.collapseSidebar}
             >
               <PanelLeftClose className="w-4 h-4 shrink-0" />
             </button>
@@ -387,12 +390,13 @@ export function AppSidebar() {
       <div className={`border-t border-border/80 bg-card/40 ${collapsed ? 'p-2 space-y-2' : 'p-3 space-y-2'}`}>
         {collapsed ? (
           <div className="flex flex-col items-center gap-2">
+            <LanguageToggle compact={true} />
             <ThemeToggle compact={true} />
             {session?.user ? (
               <>
                 <Link
                   href="/profile"
-                  title={`โปรไฟล์ของฉัน (${session.user.name})`}
+                  title={formatMsg(t.nav.myProfile, { name: session.user.name || '' })}
                   className={`w-10 h-10 flex items-center justify-center rounded-xl border transition-all overflow-hidden ${
                     pathname === '/profile'
                       ? 'border-brand-500 ring-2 ring-brand-500/20'
@@ -410,7 +414,7 @@ export function AppSidebar() {
                 <button
                   type="button"
                   onClick={handleSignOut}
-                  title={`ออกจากระบบ (${session.user.name})`}
+                  title={`${t.nav.signOut} (${session.user.name})`}
                   className="w-10 h-10 flex items-center justify-center rounded-xl border border-border hover:bg-rose-500/10 hover:border-rose-500/30 text-muted-foreground hover:text-rose-600 transition-all cursor-pointer"
                 >
                   <LogOut className="w-4 h-4 shrink-0" />
@@ -419,7 +423,7 @@ export function AppSidebar() {
             ) : (
               <Link
                 href="/login"
-                title="เข้าสู่ระบบ (@tn.ac.th)"
+                title={t.nav.signInLink}
                 className="w-10 h-10 flex items-center justify-center rounded-xl border border-border hover:bg-muted text-foreground transition-all"
               >
                 <LogIn className="w-4 h-4 text-brand-500 shrink-0" />
@@ -429,7 +433,11 @@ export function AppSidebar() {
         ) : (
           <>
             <div className="flex items-center justify-between px-2 py-1">
-              <span className="text-[11px] text-muted-foreground font-medium">ธีมการแสดงผล</span>
+              <span className="text-[11px] text-muted-foreground font-medium">{t.common.language}</span>
+              <LanguageToggle />
+            </div>
+            <div className="flex items-center justify-between px-2 py-1">
+              <span className="text-[11px] text-muted-foreground font-medium">{t.common.theme}</span>
               <ThemeToggle />
             </div>
 
@@ -443,7 +451,7 @@ export function AppSidebar() {
               >
                 <Link
                   href="/profile"
-                  title="จัดการโปรไฟล์และรหัสผ่าน"
+                  title={t.nav.manageProfile}
                   className="flex items-center gap-2.5 min-w-0 flex-1 group"
                 >
                   {session.user.image && (session.user.image.startsWith('https://') || session.user.image.startsWith('http://') || session.user.image.startsWith('/uploads/')) ? (
@@ -463,9 +471,9 @@ export function AppSidebar() {
                     </div>
                     <div className="flex items-center gap-1.5 mt-0.5">
                       <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-md bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
-                        {userRole || 'TEACHER'}
+                        {getRoleLabel(userRole || 'TEACHER', locale)}
                       </span>
-                      <span className="text-[10px] text-muted-foreground truncate">โปรไฟล์</span>
+                      <span className="text-[10px] text-muted-foreground truncate">{t.nav.profileShort}</span>
                     </div>
                   </div>
                 </Link>
@@ -474,8 +482,8 @@ export function AppSidebar() {
                   type="button"
                   onClick={handleSignOut}
                   className="p-1.5 rounded-lg hover:bg-rose-500/10 text-muted-foreground hover:text-rose-600 transition-colors cursor-pointer shrink-0"
-                  title="ออกจากระบบ"
-                  aria-label="ออกจากระบบ"
+                  title={t.nav.signOut}
+                  aria-label={t.nav.signOut}
                 >
                   <LogOut className="w-4 h-4" />
                 </button>
@@ -487,7 +495,7 @@ export function AppSidebar() {
               >
                 <div className="flex items-center gap-2 truncate">
                   <LogIn className="w-4 h-4 text-brand-500 shrink-0" />
-                  <span className="truncate">เข้าสู่ระบบ (@tn.ac.th)</span>
+                  <span className="truncate">{t.nav.signInLink}</span>
                 </div>
                 <ChevronRight className="w-3.5 h-3.5 text-muted-foreground shrink-0 group-hover:translate-x-0.5 transition-transform" />
               </Link>
@@ -521,7 +529,7 @@ export function AppSidebar() {
             type="button"
             onClick={() => setIsOpen(true)}
             className="p-2 rounded-xl hover:bg-muted text-foreground transition-all shrink-0 cursor-pointer"
-            aria-label="เปิดเมนูนำทาง"
+            aria-label={t.nav.openMenuAria}
           >
             <Menu className="w-5 h-5 shrink-0" />
           </button>
@@ -548,6 +556,7 @@ export function AppSidebar() {
         </div>
 
         <div className="flex items-center gap-1.5 shrink-0">
+          <LanguageToggle compact={true} />
           <ThemeToggle />
         </div>
       </div>
@@ -592,7 +601,7 @@ export function AppSidebar() {
                 type="button"
                 onClick={() => setIsOpen(false)}
                 className="p-1.5 rounded-xl hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer shrink-0"
-                aria-label="ปิดเมนู"
+                aria-label={t.nav.closeMenuAria}
               >
                 <X className="w-5 h-5 shrink-0" />
               </button>
@@ -602,7 +611,11 @@ export function AppSidebar() {
 
             <div className="p-3 border-t border-border space-y-2 bg-card/40">
               <div className="flex items-center justify-between px-2 py-1">
-                <span className="text-[11px] text-muted-foreground font-medium">ธีมการแสดงผล</span>
+                <span className="text-[11px] text-muted-foreground font-medium">{t.common.language}</span>
+                <LanguageToggle />
+              </div>
+              <div className="flex items-center justify-between px-2 py-1">
+                <span className="text-[11px] text-muted-foreground font-medium">{t.common.theme}</span>
                 <ThemeToggle />
               </div>
 
@@ -617,7 +630,7 @@ export function AppSidebar() {
                         {session.user.name}
                       </div>
                       <span className="text-[10px] font-bold px-1.5 py-0.2 rounded-md bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
-                        {userRole || 'TEACHER'}
+                        {getRoleLabel(userRole || 'TEACHER', locale)}
                       </span>
                     </div>
                   </div>
@@ -625,7 +638,7 @@ export function AppSidebar() {
                     type="button"
                     onClick={handleSignOut}
                     className="p-1.5 rounded-lg hover:bg-rose-500/10 text-muted-foreground hover:text-rose-600 transition-colors cursor-pointer"
-                    title="ออกจากระบบ"
+                    title={t.nav.signOut}
                   >
                     <LogOut className="w-4 h-4" />
                   </button>
@@ -635,7 +648,7 @@ export function AppSidebar() {
                   href="/login"
                   className="flex items-center justify-center w-full px-3 py-2 rounded-xl bg-brand-500 text-white text-xs font-semibold shadow-xs"
                 >
-                  เข้าสู่ระบบ (@tn.ac.th)
+                  {t.nav.signInLink}
                 </Link>
               )}
               {siteCopyright && (

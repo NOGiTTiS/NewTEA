@@ -6,6 +6,7 @@ import { DashboardShell } from '@/components/dashboard-shell'
 import { useSession } from '@/lib/auth-client'
 import { useBrandingStore } from '@/lib/branding-store'
 import { AUTOSGS_WEB_URL } from '@/lib/constants'
+import { formatMsg, getRoleLabel, useT } from '@/lib/i18n'
 import {
   GraduationCap,
   Layers,
@@ -28,6 +29,7 @@ import {
 export default function Home() {
   const { data: session } = useSession()
   const { systemName, shortSystemName } = useBrandingStore()
+  const { t, locale } = useT()
   const user = session?.user as { role?: string; name?: string; email?: string } | undefined
   const userRole = (user?.role || '').toUpperCase()
   const isAdminOrAbove = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
@@ -35,8 +37,8 @@ export default function Home() {
 
   return (
     <DashboardShell
-      title="หน้าหลัก"
-      description={systemName ? `ระบบวัดและประเมินผล (${systemName})` : 'ระบบบันทึกผลการเรียนและวัดประเมินผล'}
+      title={t.nav.home}
+      description={systemName ? `${t.home.badge} (${systemName})` : t.home.heroDesc}
       badge="TUNorth"
       actions={
         <Link
@@ -44,8 +46,8 @@ export default function Home() {
           className="flex items-center gap-1.5 px-3 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
         >
           <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-          <span className="hidden sm:inline">สมุดบันทึกคะแนน</span>
-          <span className="sm:hidden">วิชา</span>
+          <span className="hidden sm:inline">{t.home.goToCourses}</span>
+          <span className="sm:hidden">{t.courses.pageTitle}</span>
         </Link>
       }
     >
@@ -56,21 +58,20 @@ export default function Home() {
             <div className="flex items-center gap-2 flex-wrap">
               <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-white/10 backdrop-blur-md border border-white/20 text-brand-100">
                 <Zap className="w-3.5 h-3.5 text-amber-300" />
-                โรงเรียนเตรียมอุดมศึกษาภาคเหนือ (TUNorth)
+                {locale === 'en' ? 'Triam Udom Suksa School Of The North (TUNorth)' : 'โรงเรียนเตรียมอุดมศึกษาภาคเหนือ (TUNorth)'}
               </span>
               {user && (
                 <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/20 backdrop-blur-md border border-emerald-400/30 text-emerald-200">
                   <CheckCircle2 className="w-3.5 h-3.5 text-emerald-300" />
-                  ยินดีต้อนรับ, {user.name} ({userRole})
+                  {formatMsg(t.home.welcomeBack, { name: user.name || '' })} ({getRoleLabel(userRole, locale)})
                 </span>
               )}
             </div>
             <h1 className="text-2xl sm:text-4xl lg:text-5xl font-bold tracking-tight">
-              ระบบบันทึกผลการเรียนประจำรายวิชา {shortSystemName}
+              {shortSystemName || 'NewTEA'} — {t.home.badge}
             </h1>
             <p className="text-sm sm:text-base text-brand-100 leading-relaxed max-w-2xl">
-              ศูนย์กลางบันทึกคะแนน ตัดเกรดอัตโนมัติ และประเมินผลการเรียนรู้แบบรวมศูนย์
-              รองรับ 48 ห้องเรียน (ม.4 - ม.6), กลุ่มภาษาที่ 3, วิชาเลือก, ตรวจสอบ 3 ระยะ และเชื่อมต่อ AutoSGS
+              {t.home.heroDesc}
             </p>
           </div>
           <div className="absolute -right-12 -bottom-12 w-64 h-64 bg-white/5 rounded-full blur-3xl pointer-events-none" />
@@ -81,11 +82,8 @@ export default function Home() {
           <div className="flex items-center justify-between">
             <h2 className="text-lg sm:text-xl font-bold flex items-center gap-2">
               <Sparkles className="w-5 h-5 text-brand-500" />
-              เมนูหลักและระบบงาน (Main Portals)
+              {t.home.quickActions}
             </h2>
-            <span className="text-xs font-medium text-muted-foreground">
-              เข้าถึงตามบทบาทการทำงาน
-            </span>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -100,18 +98,18 @@ export default function Home() {
                     <BookOpen className="w-5 h-5" />
                   </div>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300 border border-brand-200 dark:border-brand-800">
-                    สำหรับครูทุกคน
+                    {getRoleLabel('TEACHER', locale)}
                   </span>
                 </div>
                 <h3 className="font-bold text-sm text-foreground group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-                  สมุดบันทึกคะแนน (Gradebook)
+                  {t.home.cardCoursesTitle}
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  จัดการรายวิชา กรอกคะแนนสอบ เวลาเรียน ตัดเกรด Auto-map ประเมิน 3 ด้าน ส่งตรวจ 3 ระยะ และคัดลอก AutoSGS
+                  {t.home.cardCoursesDesc}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-brand-600 dark:text-brand-400 pt-2 border-t border-border">
-                <span>เปิดสมุดบันทึกคะแนน</span>
+                <span>{t.home.goToCourses}</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
               </div>
             </Link>
@@ -127,18 +125,18 @@ export default function Home() {
                     <ShieldCheck className="w-5 h-5" />
                   </div>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-blue-50 dark:bg-blue-950 text-blue-700 dark:text-blue-300 border border-blue-200 dark:border-blue-800">
-                    หัวหน้ากลุ่มสาระฯ
+                    {getRoleLabel('DEPT_HEAD', locale)}
                   </span>
                 </div>
                 <h3 className="font-bold text-sm text-foreground group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-                  ตรวจผลการเรียนกลุ่มสาระฯ
+                  {t.home.cardDeptHeadTitle}
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  ตรวจสอบคะแนนรายวิชาในกลุ่มสาระฯ 3 ระยะ ตรวจรับรอง (APPROVED) ส่งกลับแก้ไข (REVISE) และอนุมัติขอปลดล็อก
+                  {t.home.cardDeptHeadDesc}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-brand-600 dark:text-brand-400 pt-2 border-t border-border">
-                <span>เข้าสู่ระบบตรวจคะแนน</span>
+                <span>{t.home.cardDeptHeadTitle}</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
               </div>
             </Link>
@@ -154,18 +152,18 @@ export default function Home() {
                     <Layers className="w-5 h-5" />
                   </div>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-purple-50 dark:bg-purple-950 text-purple-700 dark:text-purple-300 border border-purple-200 dark:border-purple-800">
-                    ฝ่ายวิชาการ
+                    {getRoleLabel('ACADEMIC', locale)}
                   </span>
                 </div>
                 <h3 className="font-bold text-sm text-foreground group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-                  ภาพรวมฝ่ายวิชาการ & SGS
+                  {t.home.cardAcademicTitle}
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  ตาราง TEA68 Grid ติดตามสถานะการส่งตรวจทั้งโรงเรียนแบบเรียลไทม์ ติ๊กยืนยันนำส่ง SGS และอนุมัติปลดล็อกปลายภาค
+                  {t.home.cardAcademicDesc}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-brand-600 dark:text-brand-400 pt-2 border-t border-border">
-                <span>เปิดแดชบอร์ดวิชาการ</span>
+                <span>{t.home.cardAcademicTitle}</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
               </div>
             </Link>
@@ -181,18 +179,18 @@ export default function Home() {
                     <GraduationCap className="w-5 h-5" />
                   </div>
                   <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-amber-50 dark:bg-amber-950 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800">
-                    ครูที่ปรึกษา
+                    {getRoleLabel('ADVISOR', locale)}
                   </span>
                 </div>
                 <h3 className="font-bold text-sm text-foreground group-hover:text-brand-600 dark:group-hover:text-brand-400 transition-colors">
-                  แดชบอร์ดครูที่ปรึกษา
+                  {t.home.cardAdvisorTitle}
                 </h3>
                 <p className="text-xs text-muted-foreground leading-relaxed">
-                  เลือกดูห้องเรียน 48 ห้อง (ม.4-ม.6) ตรวจสอบสถิตินักเรียนในความดูแล ภาษาที่ 3 และวิชาเลือกรายบุคคล
+                  {t.home.cardAdvisorDesc}
                 </p>
               </div>
               <div className="flex items-center gap-1.5 text-xs font-semibold text-brand-600 dark:text-brand-400 pt-2 border-t border-border">
-                <span>เปิดแดชบอร์ดที่ปรึกษา</span>
+                <span>{t.home.cardAdvisorTitle}</span>
                 <ArrowRight className="w-3.5 h-3.5 group-hover:translate-x-1 transition-transform" />
               </div>
             </Link>
@@ -324,10 +322,10 @@ export default function Home() {
                 </div>
                 <div>
                   <h3 className="font-bold text-sm text-foreground">
-                    เครื่องมือ AutoSGS (Web Bookmarklet &amp; .exe)
+                    {t.home.autosgsTitle}
                   </h3>
                   <span className="text-[10px] text-emerald-600 dark:text-emerald-400 font-semibold">
-                    ไม่ต้องโหลด .exe · รองรับ Smart Handoff
+                    {t.home.autosgsBadge}
                   </span>
                 </div>
               </div>
@@ -337,12 +335,12 @@ export default function Home() {
                 rel="noopener noreferrer"
                 className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 text-brand-700 dark:text-brand-300 hover:bg-brand-100 text-[11px] font-semibold transition-all shrink-0"
               >
-                <span>เปิด AutoSGS Web</span>
+                <span>{t.home.autosgsOpenWeb}</span>
                 <ExternalLink className="w-3 h-3" />
               </a>
             </div>
             <p className="text-xs text-muted-foreground leading-relaxed">
-              ในหน้าสมุดบันทึกคะแนน กดปุ่ม &quot;คัดลอกสำหรับ AutoSGS&quot; แล้วเปิดหน้าเว็บ SGS ใช้ <b>AutoSGS Web (Bookmarklet / Extension)</b> หรือกด <kbd className="font-mono px-1.5 py-0.5 rounded bg-muted border border-border text-foreground font-bold">F2</kbd> เพื่อกรอกคะแนนอัตโนมัติ
+              {t.home.autosgsDesc}
             </p>
             <div className="pt-2 border-t border-border text-[11px] text-muted-foreground flex items-center justify-between">
               <span>ใช้งานบนเว็บ (ไม่ต้องติดตั้ง):</span>

@@ -7,6 +7,7 @@ import { RoleGuard } from '@/components/role-guard'
 import { fetchApi } from '@/lib/api'
 import { copyTextToClipboard } from '@/lib/clipboard'
 import { useSession } from '@/lib/auth-client'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   AlertTriangle,
   ArrowRight,
@@ -115,6 +116,7 @@ const UAT_STEPS = [
 ]
 
 export default function AdminTestingPage() {
+  const { t } = useT()
   const { data: session, isPending: isSessionPending } = useSession()
   const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
   const canAccess = ['SUPER_ADMIN', 'ADMIN', 'ACADEMIC'].includes(userRole)
@@ -267,9 +269,9 @@ export default function AdminTestingPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC']}>
       <DashboardShell
-        title="ศูนย์ทดสอบระบบ & ล้างข้อมูล"
-        description="ตรวจสอบความพร้อมก่อนใช้งานจริง จำลองข้อมูลสำหรับฝ่ายวิชาการทดสอบ (UAT) และล้างข้อมูลทดสอบอย่างปลอดภัย"
-        badge={totalDemoItems > 0 ? `มีข้อมูลทดสอบ ${totalDemoItems} รายการ` : 'ระบบสะอาด'}
+        title={t.admin.testing.pageTitle}
+        description={t.admin.testing.pageDesc}
+        badge={formatMsg(t.common.itemsCount, { count: totalDemoItems })}
         actions={
           <button
             type="button"
@@ -278,7 +280,7 @@ export default function AdminTestingPage() {
             className="flex items-center gap-1.5 px-3 py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer disabled:opacity-50"
           >
             <RefreshCw className={`w-3.5 h-3.5 text-brand-500 ${isLoading ? 'animate-spin' : ''}`} />
-            <span>รีเฟรชสถานะ</span>
+            <span>{t.common.refresh}</span>
           </button>
         }
       >

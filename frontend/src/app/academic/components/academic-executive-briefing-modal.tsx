@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { useBrandingStore } from '@/lib/branding-store'
 import { toSafeArray, toSafeNumber } from '@/lib/academic-utils'
+import { useT } from '@/lib/i18n'
 import {
   Printer,
   X,
@@ -107,6 +108,7 @@ export function AcademicExecutiveBriefingModal({
   complianceData
 }: AcademicExecutiveBriefingModalProps) {
   const { schoolName, siteLogo, directorName, directorTitle } = useBrandingStore()
+  const { t, locale } = useT()
 
   if (!isOpen) return null
 
@@ -149,11 +151,18 @@ export function AcademicExecutiveBriefingModal({
               <FileText className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-base font-bold text-foreground">
-                รายงานสรุปผลการประเมินและติดตามการเรียนรู้ (Executive Briefing)
-              </h2>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base font-bold text-foreground">
+                  {t.academic.briefingModalTitle}
+                </h2>
+                {locale === 'en' && (
+                  <span className="text-[11px] px-2 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-800 dark:text-amber-300 border border-amber-200 dark:border-amber-800 font-medium">
+                    {t.printToolbar.officialThaiNote}
+                  </span>
+                )}
+              </div>
               <p className="text-xs text-muted-foreground">
-                ภาคเรียนที่ {semester} ปีการศึกษา {year} • แบบสรุปเสนอฝ่ายบริหารพร้อมช่องลงนาม
+                {t.common.semester} {semester} {t.common.academicYear} {year}
               </p>
             </div>
           </div>
@@ -165,13 +174,13 @@ export function AcademicExecutiveBriefingModal({
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-brand-500 hover:bg-brand-600 text-white font-semibold text-xs transition-all shadow-sm cursor-pointer"
             >
               <Printer className="w-4 h-4" />
-              <span>พิมพ์รายงาน A4</span>
+              <span>{t.academic.briefingPrintBtn}</span>
             </button>
             <button
               type="button"
               onClick={onClose}
               className="p-2 rounded-xl border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-              title="ปิดหน้าต่าง"
+              title={t.common.close}
             >
               <X className="w-4 h-4" />
             </button>

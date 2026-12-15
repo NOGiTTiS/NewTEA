@@ -21,6 +21,7 @@ import {
   resolveCourseAttachmentUrl
 } from '@/lib/attachment-utils'
 import { fetchApi, uploadApi } from '@/lib/api'
+import { useT } from '@/lib/i18n'
 
 interface CourseTeacherAssignment {
   id?: string
@@ -76,6 +77,7 @@ export function CourseAttachmentModal({
   showCourseInfoForm = false,
   onUpdated
 }: CourseAttachmentModalProps) {
+  const { t } = useT()
   const [activeTab, setActiveTab] = React.useState<'info' | 'structure' | 'attendance' | 'sgs'>(initialTab)
   const [selectedRoom, setSelectedRoom] = React.useState<string>(initialRoom)
 
@@ -344,13 +346,13 @@ export function CourseAttachmentModal({
             </div>
             <div>
               <h3 className="font-bold text-sm sm:text-base text-foreground leading-tight flex items-center gap-2">
-                <span>จัดการเอกสารแนบ ปพ.5</span>
+                <span>{t.attachments.modalTitle}</span>
                 <span className="font-mono text-xs px-2 py-0.5 rounded-full bg-brand-500/10 text-brand-600 dark:text-brand-400 font-bold border border-brand-500/20">
                   {course.courseCode}
                 </span>
               </h3>
               <p className="text-[11px] text-muted-foreground truncate max-w-[280px] sm:max-w-md">
-                {course.courseName} • อัปโหลดไฟล์ PDF สำหรับผสานลงในเล่ม ปพ.5
+                {course.courseName} • {t.attachments.modalDesc}
               </p>
             </div>
           </div>
@@ -375,7 +377,7 @@ export function CourseAttachmentModal({
             }`}
           >
             <BookOpen className="w-3.5 h-3.5" />
-            <span>1. คำอธิบายรายวิชา</span>
+            <span>1. {t.attachments.tabDescription}</span>
             {descFiles.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
                 {descFiles.length}
@@ -393,7 +395,7 @@ export function CourseAttachmentModal({
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>2. โครงสร้างรายวิชา</span>
+            <span>2. {t.attachments.tabStructure}</span>
             {structFiles.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
                 {structFiles.length}
@@ -411,7 +413,7 @@ export function CourseAttachmentModal({
             }`}
           >
             <Clock className="w-3.5 h-3.5" />
-            <span>3. เวลาเรียน (StudentCare)</span>
+            <span>3. {t.attachments.tabAttendance}</span>
             {attendanceFiles.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
                 {attendanceFiles.length}
@@ -429,7 +431,7 @@ export function CourseAttachmentModal({
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            <span>4. ผลการเรียน SGS</span>
+            <span>4. {t.attachments.tabSgs}</span>
             {sgsFiles.length > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 text-[10px] font-bold">
                 {sgsFiles.length}
@@ -1238,7 +1240,7 @@ export function CourseAttachmentModal({
             onClick={onClose}
             className="px-4 py-2 rounded-xl bg-card border border-border hover:bg-muted text-foreground font-semibold transition-all cursor-pointer"
           >
-            ปิดหน้าต่าง
+            {t.common.close}
           </button>
         </div>
       </div>

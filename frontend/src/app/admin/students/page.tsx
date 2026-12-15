@@ -8,6 +8,7 @@ import { fetchApi, uploadFileApi } from '@/lib/api'
 import { sortRooms } from '@/lib/utils'
 import { useSession } from '@/lib/auth-client'
 import { useBrandingStore } from '@/lib/branding-store'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   Users,
   Search,
@@ -69,6 +70,7 @@ const STANDARD_ELECTIVE_CATEGORIES = [
 const ALL_STANDARD_ELECTIVES = STANDARD_ELECTIVE_CATEGORIES.flatMap((c) => c.items)
 
 export default function StudentsManagementPage() {
+  const { t } = useT()
   const { data: session, isPending: isSessionPending } = useSession()
   const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
   const canAccessStudents = ['SUPER_ADMIN', 'ADMIN', 'ACADEMIC'].includes(userRole)
@@ -623,19 +625,19 @@ export default function StudentsManagementPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC']}>
       <DashboardShell
-      title="จัดการบัญชีนักเรียน (Student Roster)"
-      description={`ระบบจัดการข้อมูลหลัก ม.4 - ม.6 (${shortSystemName} Master Data)`}
-      badge={`${students.length} คน`}
+      title={t.admin.students.pageTitle}
+      description={t.admin.students.pageDesc}
+      badge={formatMsg(t.common.studentsCount, { count: students.length })}
       actions={
         <div className="flex items-center gap-1.5 sm:gap-2">
           <button
             type="button"
             onClick={handleOpenRollover}
             className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl bg-purple-600 hover:bg-purple-700 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-purple-600/20 transition-all cursor-pointer shrink-0"
-            title="ดำเนินการเปลี่ยนปีการศึกษา: จบการศึกษา ม.6, เลื่อนชั้น ม.4-ม.5, และรับ ม.4 ใหม่"
+            title={t.admin.students.btnRollover}
           >
             <RefreshCw className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="hidden md:inline">เลื่อนชั้นปีการศึกษา</span>
+            <span className="hidden md:inline">{t.admin.students.btnRollover}</span>
           </button>
           <button
             type="button"
@@ -657,8 +659,8 @@ export default function StudentsManagementPage() {
             className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
           >
             <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-            <span className="hidden sm:inline">เพิ่มนักเรียน</span>
-            <span className="sm:hidden">เพิ่ม</span>
+            <span className="hidden sm:inline">{t.admin.students.btnAddStudent}</span>
+            <span className="sm:hidden">{t.common.add}</span>
           </button>
           <button
             type="button"
@@ -671,7 +673,7 @@ export default function StudentsManagementPage() {
             className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
           >
             <Upload className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-500" />
-            <span className="hidden sm:inline">นำเข้าไฟล์</span>
+            <span className="hidden sm:inline">{t.admin.students.btnImportStudents}</span>
           </button>
           {isSuperAdmin && (
             <button

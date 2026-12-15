@@ -3,6 +3,7 @@
 import * as React from 'react'
 import Link from 'next/link'
 import { AlertTriangle, RefreshCw, Home } from 'lucide-react'
+import { useT } from '@/lib/i18n'
 
 export default function AppError({
   error,
@@ -11,6 +12,7 @@ export default function AppError({
   error: Error & { digest?: string }
   reset: () => void
 }) {
+  const { t } = useT()
   React.useEffect(() => {
     console.error('Application error boundary:', error)
   }, [error])
@@ -22,9 +24,9 @@ export default function AppError({
           <AlertTriangle className="w-6 h-6" />
         </div>
         <div className="space-y-1.5">
-          <h2 className="text-lg font-bold text-foreground">เกิดข้อผิดพลาดของระบบ</h2>
+          <h2 className="text-lg font-bold text-foreground">{t.errors.genericTitle}</h2>
           <p className="text-sm text-muted-foreground leading-relaxed">
-            ไม่สามารถแสดงผลหน้านี้ได้ชั่วคราว กรุณาลองใหม่อีกครั้งหรือกลับสู่หน้าหลัก
+            {t.errors.genericDesc}
           </p>
         </div>
         <div className="flex flex-col sm:flex-row items-center justify-center gap-2.5 pt-2">
@@ -34,14 +36,14 @@ export default function AppError({
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-brand text-brand-foreground text-sm font-semibold hover:opacity-90 transition-opacity cursor-pointer"
           >
             <RefreshCw className="w-4 h-4" />
-            ลองใหม่อีกครั้ง
+            {t.errors.retryBtn}
           </button>
           <Link
             href="/"
             className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-4 py-2 rounded-xl border border-border bg-background text-foreground text-sm font-medium hover:bg-muted transition-colors"
           >
             <Home className="w-4 h-4" />
-            กลับหน้าหลัก
+            {t.errors.backHomeBtn}
           </Link>
         </div>
       </div>

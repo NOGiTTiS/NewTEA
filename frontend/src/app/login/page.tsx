@@ -2,8 +2,10 @@
 
 import * as React from 'react'
 import { ThemeToggle } from '@/components/theme-toggle'
+import { LanguageToggle } from '@/components/language-toggle'
 import { authClient, signIn } from '@/lib/auth-client'
 import { useBrandingStore } from '@/lib/branding-store'
+import { useT } from '@/lib/i18n'
 import { GraduationCap, Mail, Lock, LogIn, ArrowRight, ShieldCheck } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -13,12 +15,13 @@ export default function LoginPage() {
   const [isLoading, setIsLoading] = React.useState(false)
   const [isGoogleLoading, setIsGoogleLoading] = React.useState(false)
   const { shortSystemName, schoolName, siteLogo, siteCopyright } = useBrandingStore()
+  const { t } = useT()
   const displaySystemName = shortSystemName || 'NewTEA'
 
   const handleEmailAuth = async (e: React.FormEvent) => {
     e.preventDefault()
     if (!email || !password) {
-      toast.error('กรุณากรอกอีเมลและรหัสผ่าน')
+      toast.error(t.auth.errEmptyFields)
       return
     }
 
@@ -29,13 +32,13 @@ export default function LoginPage() {
         password
       })
       if (res.error) {
-        toast.error(res.error.message || 'เข้าสู่ระบบไม่สำเร็จ')
+        toast.error(res.error.message || t.auth.errLoginFailed)
       } else {
-        toast.success('เข้าสู่ระบบสำเร็จ')
+        toast.success(t.auth.loginSuccess)
         window.location.href = '/'
       }
     } catch {
-      toast.error('เกิดข้อผิดพลาดในการเชื่อมต่อระบบ')
+      toast.error(t.auth.errNetwork)
     } finally {
       setIsLoading(false)
     }
@@ -54,16 +57,14 @@ export default function LoginPage() {
           res.error.code === 'PROVIDER_NOT_FOUND' ||
           res.error.message?.toLowerCase().includes('provider')
         ) {
-          toast.error(
-            'ยังไม่ได้เปิดใช้งาน Google SSO ในระบบ (ต้องการ GOOGLE_CLIENT_ID) กรุณาเข้าสู่ระบบด้วยอีเมลและรหัสผ่าน'
-          )
+          toast.error(t.auth.errGoogleNotConfigured)
         } else {
-          toast.error(res.error.message || 'เกิดข้อผิดพลาดในการเชื่อมต่อ Google SSO')
+          toast.error(res.error.message || t.auth.errGoogleFailed)
         }
         setIsGoogleLoading(false)
       }
     } catch {
-      toast.error('เกิดข้อผิดพลาดในการเชื่อมต่อ Google SSO')
+      toast.error(t.auth.errGoogleFailed)
       setIsGoogleLoading(false)
     }
   }
@@ -94,7 +95,10 @@ export default function LoginPage() {
             <p className="text-xs text-muted-foreground">{schoolName}</p>
           </div>
         </div>
-        <ThemeToggle />
+        <div className="flex items-center gap-2">
+          <LanguageToggle />
+          <ThemeToggle />
+        </div>
       </header>
 
       {/* Main Content */}
@@ -105,7 +109,7 @@ export default function LoginPage() {
               <ShieldCheck className="w-6 h-6" />
             </div>
             <h2 className="text-xl sm:text-2xl font-bold tracking-tight">
-              เข้าสู่ระบบ {displaySystemName}
+              {t.auth.loginTitle} {displaySystemName}
             </h2>
             <p className="text-xs sm:text-sm text-muted-foreground">
               {schoolName}
@@ -122,7 +126,7 @@ export default function LoginPage() {
             {isGoogleLoading ? (
               <>
                 <div className="w-5 h-5 border-2 border-brand-500 border-t-transparent rounded-full animate-spin shrink-0" />
-                <span>กำลังเชื่อมต่อ Google...</span>
+                <span>{t.auth.googleLoadingBtn}</span>
               </>
             ) : (
               <>
@@ -144,14 +148,14 @@ export default function LoginPage() {
                     d="M12 5.38c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1 7.7 1 3.99 3.47 2.18 7.06l3.66 2.84c.87-2.6 3.3-4.52 6.16-4.52z"
                   />
                 </svg>
-                <span>เข้าสู่ระบบด้วย Google (@tn.ac.th)</span>
+                <span>{t.auth.googleLoginBtn}</span>
               </>
             )}
           </button>
 
           <div className="flex items-center gap-3">
             <div className="flex-1 h-px bg-border" />
-            <span className="text-xs text-muted-foreground uppercase font-medium">หรือใช้อีเมลและรหัสผ่าน</span>
+            <span className="text-xs text-muted-foreground uppercase font-medium">{t.auth.orDivider}</span>
             <div className="flex-1 h-px bg-border" />
           </div>
 
@@ -160,13 +164,13 @@ export default function LoginPage() {
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Mail className="w-3.5 h-3.5 text-muted-foreground" />
-                อีเมล (@tn.ac.th)
+                {t.auth.emailLabel}
               </label>
               <input
                 type="email"
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
-                placeholder="name@tn.ac.th"
+                placeholder={t.auth.emailPlaceholder}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-all"
                 required
               />
@@ -175,13 +179,13 @@ export default function LoginPage() {
             <div className="space-y-1.5">
               <label className="text-xs font-semibold text-foreground flex items-center gap-1.5">
                 <Lock className="w-3.5 h-3.5 text-muted-foreground" />
-                รหัสผ่าน (Password)
+                {t.auth.passwordLabel}
               </label>
               <input
                 type="password"
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
-                placeholder="••••••••"
+                placeholder={t.auth.passwordPlaceholder}
                 className="w-full px-3.5 py-2.5 rounded-xl bg-background border border-border focus:outline-none focus:ring-2 focus:ring-brand-500 text-sm transition-all"
                 required
               />
@@ -197,7 +201,7 @@ export default function LoginPage() {
               ) : (
                 <>
                   <LogIn className="w-4 h-4" />
-                  <span>เข้าสู่ระบบ</span>
+                  <span>{t.auth.signInBtn}</span>
                   <ArrowRight className="w-4 h-4 ml-1" />
                 </>
               )}
@@ -206,7 +210,7 @@ export default function LoginPage() {
 
           <div className="pt-2 text-center border-t border-border/60">
             <p className="text-[11px] text-muted-foreground leading-relaxed">
-              ระบบปิดการสมัครสมาชิกสาธารณะ กรุณาเข้าสู่ระบบด้วย Google Workspace (<strong>@tn.ac.th</strong>) หรือติดต่อผู้ดูแลระบบสูงสุด (Super Admin) เพื่อขอรับบัญชีใช้งาน
+              {t.auth.schoolAccountHint}
             </p>
           </div>
         </div>

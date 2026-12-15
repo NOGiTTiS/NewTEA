@@ -3,6 +3,7 @@
 import * as React from 'react'
 import { fetchApi } from '@/lib/api'
 import { toSafeArray, toSafeNumber } from '@/lib/academic-utils'
+import { useT } from '@/lib/i18n'
 import {
   TrendingUp,
   Award,
@@ -79,6 +80,7 @@ export function AcademicPerformanceTab({
   selectedDept,
   selectedGrade
 }: AcademicPerformanceTabProps) {
+  const { t } = useT()
   const [data, setData] = React.useState<AcademicPerformanceResponse | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
 
@@ -181,7 +183,7 @@ export function AcademicPerformanceTab({
         {/* Overall GPA */}
         <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted-foreground">เกรดเฉลี่ยรวมทั้งโรงเรียน</span>
+            <span className="text-xs font-medium text-muted-foreground">{t.academic.perfGpax}</span>
             <div className="p-2 rounded-xl bg-brand-50 text-brand-600 dark:bg-brand-950/50 dark:text-brand-400">
               <TrendingUp className="w-4 h-4" />
             </div>
@@ -200,7 +202,7 @@ export function AcademicPerformanceTab({
         {/* Quality Grade Percentage (KPI >= 3.0) */}
         <div className="rounded-2xl border border-border bg-card p-4 sm:p-5 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-muted-foreground">ร้อยละเกรดระดับคุณภาพ</span>
+            <span className="text-xs font-medium text-muted-foreground">{t.academic.perfQualityRate}</span>
             <div className="p-2 rounded-xl bg-emerald-50 text-emerald-600 dark:bg-emerald-950/50 dark:text-emerald-400">
               <Award className="w-4 h-4" />
             </div>

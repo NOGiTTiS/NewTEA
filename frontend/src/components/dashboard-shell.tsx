@@ -4,6 +4,7 @@ import * as React from 'react'
 import { AppSidebar } from '@/components/app-sidebar'
 import { useSidebarStore } from '@/lib/sidebar-store'
 import { useBrandingStore } from '@/lib/branding-store'
+import { useT } from '@/lib/i18n'
 import { PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 
 interface DashboardShellProps {
@@ -25,6 +26,7 @@ export function DashboardShell({
 }: DashboardShellProps) {
   const { isCollapsed, toggleCollapsed } = useSidebarStore()
   const { systemName, siteCopyright } = useBrandingStore()
+  const { t } = useT()
 
   return (
     <div className="min-h-screen flex flex-col lg:flex-row bg-background text-foreground transition-colors">
@@ -43,8 +45,8 @@ export function DashboardShell({
                   type="button"
                   onClick={toggleCollapsed}
                   className="hidden lg:flex items-center justify-center p-2 rounded-xl border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer shrink-0"
-                  title={isCollapsed ? 'ขยายแถบเมนู (Ctrl+B)' : 'ย่อแถบเมนู (Ctrl+B)'}
-                  aria-label="สลับแถบเมนูข้าง"
+                  title={isCollapsed ? t.nav.expandSidebar : t.nav.collapseSidebar}
+                  aria-label={t.nav.toggleSidebarAria}
                 >
                   {isCollapsed ? (
                     <PanelLeftOpen className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />

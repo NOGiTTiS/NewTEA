@@ -6,6 +6,7 @@ import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { toSafeArray, toSafeNumber } from '@/lib/academic-utils'
 import { copyTextToClipboard } from '@/lib/clipboard'
+import { useT } from '@/lib/i18n'
 import {
   AlertTriangle,
   Search,
@@ -66,6 +67,7 @@ export function AcademicAtRiskTab({
   selectedDept,
   selectedGrade
 }: AcademicAtRiskTabProps) {
+  const { t } = useT()
   const [data, setData] = React.useState<AcademicAtRiskResponse | null>(null)
   const [isLoading, setIsLoading] = React.useState(true)
 
@@ -225,7 +227,7 @@ export function AcademicAtRiskTab({
     const content = [header, ...rows].join('\n')
     void copyTextToClipboard(content).then((ok) => {
       if (ok) {
-        toast.success(`คัดลอกข้อมูลนักเรียนเฝ้าระวัง ${students.length} รายการแล้ว (สามารถวางใน Excel ได้ทันที)`)
+        toast.success(t.academic.atRiskCopiedToast)
       } else {
         toast.error('ไม่สามารถคัดลอกข้อมูลได้')
       }

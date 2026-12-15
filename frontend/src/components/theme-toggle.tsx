@@ -2,6 +2,7 @@
 
 import * as React from 'react'
 import { useTheme } from 'next-themes'
+import { useT } from '@/lib/i18n'
 import { Moon, Sun, Monitor } from 'lucide-react'
 
 interface ThemeToggleProps {
@@ -12,6 +13,7 @@ const emptySubscribe = () => () => {}
 
 export function ThemeToggle({ compact = false }: ThemeToggleProps) {
   const { theme, setTheme } = useTheme()
+  const { t } = useT()
   const mounted = React.useSyncExternalStore(
     emptySubscribe,
     () => true,
@@ -47,10 +49,10 @@ export function ThemeToggle({ compact = false }: ThemeToggleProps) {
 
     const tooltipLabel =
       theme === 'dark'
-        ? 'ธีม: มืด (คลิกเพื่อเปลี่ยน)'
+        ? t.common.themeDarkTooltip
         : theme === 'light'
-        ? 'ธีม: สว่าง (คลิกเพื่อเปลี่ยน)'
-        : 'ธีม: ระบบ (คลิกเพื่อเปลี่ยน)'
+        ? t.common.themeLightTooltip
+        : t.common.themeSystemTooltip
 
     return (
       <button

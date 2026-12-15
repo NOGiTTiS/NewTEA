@@ -5,6 +5,7 @@ import { DashboardShell } from '@/components/dashboard-shell'
 import { RoleGuard } from '@/components/role-guard'
 import { useSession } from '@/lib/auth-client'
 import { fetchApi } from '@/lib/api'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   CheckCircle2,
   Clock,
@@ -38,6 +39,7 @@ interface Milestone {
 }
 
 export default function AcademicTermsPage() {
+  const { t } = useT()
   const [terms, setTerms] = React.useState<AcademicTerm[]>([])
   const [selectedTermId, setSelectedTermId] = React.useState<string>('')
   const [milestones, setMilestones] = React.useState<Milestone[]>([])
@@ -300,9 +302,9 @@ export default function AcademicTermsPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN', 'ACADEMIC']}>
       <DashboardShell
-      title="ปีการศึกษาและกำหนดการตรวจ 3 ระยะ"
-      description="กำหนดเดดไลน์การส่งและตรวจสอบคะแนน (TEA68 Milestone)"
-      badge={`${terms.length} ภาคเรียน`}
+      title={t.admin.terms.pageTitle}
+      description={t.admin.terms.pageDesc}
+      badge={formatMsg(t.common.itemsCount, { count: terms.length })}
       actions={
         <div className="flex items-center gap-1.5 sm:gap-2">
           {selectedTerm && (
@@ -313,8 +315,8 @@ export default function AcademicTermsPage() {
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
             >
               <Save className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="hidden sm:inline">{isSaving ? 'กำลังบันทึก...' : 'บันทึกกำหนดการ'}</span>
-              <span className="sm:hidden">{isSaving ? 'บันทึก...' : 'บันทึก'}</span>
+              <span className="hidden sm:inline">{isSaving ? t.common.saving : t.common.save}</span>
+              <span className="sm:hidden">{isSaving ? t.common.saving : t.common.save}</span>
             </button>
           )}
         </div>

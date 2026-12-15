@@ -6,6 +6,7 @@ import { DashboardShell } from '@/components/dashboard-shell'
 import { RoleGuard } from '@/components/role-guard'
 import { fetchApi, uploadApi } from '@/lib/api'
 import { useSession } from '@/lib/auth-client'
+import { useT } from '@/lib/i18n'
 import {
   DEFAULT_DAY_COLORS,
   resolveEffectiveThemeColor,
@@ -84,6 +85,7 @@ const DEFAULT_GENERAL_SETTINGS: GeneralSettings = {
 
 export default function AdminSettingsPage() {
   const router = useRouter()
+  const { t } = useT()
   const { data: session } = useSession()
   const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
   const isSuperAdmin = userRole === 'SUPER_ADMIN'
@@ -361,13 +363,9 @@ export default function AdminSettingsPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
-        title="การตั้งค่าระบบ (System Settings)"
-        description={
-          isSuperAdmin
-            ? 'จัดการข้อมูลทั่วไป อัตลักษณ์สถานศึกษา ธีมสีประจำวันอัตโนมัติ และเกณฑ์ประเมิน 3 ด้าน'
-            : 'จัดการเกณฑ์การประเมิน 3 ด้าน (คุณลักษณะฯ, การอ่านคิดวิเคราะห์และเขียน, สมรรถนะสำคัญ)'
-        }
-        badge="ตั้งค่าระบบ"
+        title={t.admin.settings.pageTitle}
+        description={t.admin.settings.pageDesc}
+        badge={t.nav.settings}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -377,7 +375,7 @@ export default function AdminSettingsPage() {
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shrink-0"
             >
               <RefreshCw className={`w-3.5 h-3.5 shrink-0 text-muted-foreground ${isLoading ? 'animate-spin' : ''}`} />
-              <span className="hidden sm:inline">รีเฟรช</span>
+              <span className="hidden sm:inline">{t.common.refresh}</span>
             </button>
           </div>
         }
@@ -397,7 +395,7 @@ export default function AdminSettingsPage() {
                   }`}
                 >
                   <Building2 className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-                  <span>1. ข้อมูลทั่วไปและสถานศึกษา</span>
+                  <span>1. {t.admin.settings.tabGeneral}</span>
                 </button>
                 <button
                   type="button"
@@ -409,7 +407,7 @@ export default function AdminSettingsPage() {
                   }`}
                 >
                   <Palette className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-                  <span>2. ธีมสี & Auto Theme ประจำวัน</span>
+                  <span>2. {t.admin.settings.tabTheme}</span>
                   {autoThemeEnabled && (
                     <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse" />
                   )}
@@ -426,14 +424,14 @@ export default function AdminSettingsPage() {
               }`}
             >
               <Sliders className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-              <span>{isSuperAdmin ? '3. เกณฑ์การประเมิน 3 ด้าน' : 'เกณฑ์การประเมิน 3 ด้าน'}</span>
+              <span>{isSuperAdmin ? `3. ${t.admin.settings.tabCriteria}` : t.admin.settings.tabCriteria}</span>
             </button>
           </div>
 
           {isLoading ? (
             <div className="p-16 text-center text-xs text-muted-foreground">
               <RefreshCw className="w-6 h-6 animate-spin mx-auto mb-2 text-brand-600" />
-              กำลังโหลดข้อมูลการตั้งค่า...
+              {t.common.loading}
             </div>
           ) : (
             <>

@@ -8,6 +8,7 @@ import { useSession } from '@/lib/auth-client'
 import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { fetchApi, uploadFileApi } from '@/lib/api'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   UserCheck,
   Search,
@@ -70,6 +71,7 @@ interface AdvisorImportResult {
 }
 
 export default function AdvisorsManagementPage() {
+  const { t } = useT()
   const [rooms, setRooms] = React.useState<RoomItem[]>([])
   const [teachers, setTeachers] = React.useState<TeacherItem[]>([])
   const [advisorsByRoom, setAdvisorsByRoom] = React.useState<Record<string, AdvisorItem[]>>({})
@@ -323,9 +325,9 @@ export default function AdvisorsManagementPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
-        title="จัดการข้อมูลครูที่ปรึกษา (Advisory Teachers)"
-        description="กำหนดครูที่ปรึกษาประจำห้อง 48 ห้อง (1-3 ท่าน/ห้อง) โรงเรียนเตรียมอุดมศึกษาภาคเหนือ"
-        badge={`${totalAssigned} ท่าน`}
+        title={t.admin.advisors.pageTitle}
+        description={t.admin.advisors.pageDesc}
+        badge={formatMsg(t.common.itemsCount, { count: totalAssigned })}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -334,8 +336,8 @@ export default function AdvisorsManagementPage() {
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
             >
               <Plus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="hidden sm:inline">เพิ่มครูที่ปรึกษา</span>
-              <span className="sm:hidden">เพิ่ม</span>
+              <span className="hidden sm:inline">{t.admin.advisors.btnAddAdvisor}</span>
+              <span className="sm:hidden">{t.common.add}</span>
             </button>
             <button
               type="button"
@@ -347,7 +349,7 @@ export default function AdvisorsManagementPage() {
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
             >
               <Upload className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-500" />
-              <span className="hidden sm:inline">นำเข้าไฟล์</span>
+              <span className="hidden sm:inline">{t.admin.advisors.btnImportAdvisors}</span>
             </button>
           </div>
         }
@@ -361,7 +363,7 @@ export default function AdvisorsManagementPage() {
               <Search className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-muted-foreground" />
               <input
                 type="text"
-                placeholder="ค้นหาชื่อครูที่ปรึกษา หรือเลขห้องเรียน (เช่น 4.1, 5.14)..."
+                placeholder={t.admin.advisors.searchPlaceholder}
                 value={searchQuery}
                 onChange={(e) => {
                   setSearchQuery(e.target.value)

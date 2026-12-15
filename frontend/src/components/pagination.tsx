@@ -8,6 +8,7 @@ import {
   ChevronsRight
 } from 'lucide-react'
 import { getPaginationRange } from '@/lib/pagination'
+import { formatMsg, useT } from '@/lib/i18n'
 
 export interface PaginationProps {
   currentPage: number
@@ -32,6 +33,8 @@ export function Pagination({
   className = '',
   siblingCount = 1
 }: PaginationProps) {
+  const { t } = useT()
+
   if (totalItems === 0) {
     return null
   }
@@ -48,19 +51,21 @@ export function Pagination({
   return (
     <div
       className={`flex flex-col sm:flex-row items-center justify-between gap-4 py-3 px-2 text-xs sm:text-sm text-muted-foreground ${className}`}
-      aria-label="การแบ่งหน้า"
+      aria-label={t.common.paginationLabel}
     >
       {/* Items Count Summary & Page Size Selector */}
       <div className="flex flex-wrap items-center gap-3 w-full sm:w-auto justify-between sm:justify-start">
         <span>
-          แสดง <strong className="text-foreground font-semibold">{startItem}</strong> ถึง{' '}
-          <strong className="text-foreground font-semibold">{endItem}</strong> จาก{' '}
-          <strong className="text-foreground font-semibold">{totalItems}</strong> รายการ
+          {formatMsg(t.common.showingRange, {
+            start: startItem,
+            end: endItem,
+            total: totalItems,
+          })}
         </span>
 
         {onPageSizeChange && pageSizeOptions && pageSizeOptions.length > 1 && (
           <div className="flex items-center gap-1.5 ml-auto sm:ml-2">
-            <span className="text-xs text-muted-foreground hidden xs:inline">แสดง:</span>
+            <span className="text-xs text-muted-foreground hidden xs:inline">{t.common.showPerPage}</span>
             <select
               value={pageSize}
               onChange={(e) => {
@@ -68,11 +73,11 @@ export function Pagination({
                 onPageChange(1)
               }}
               className="bg-card text-foreground border border-border rounded-lg px-2 py-1 text-xs font-medium focus:outline-hidden focus:ring-2 focus:ring-brand-500/20 focus:border-brand-500 transition-colors cursor-pointer"
-              aria-label="จำนวนรายการต่อหน้า"
+              aria-label={t.common.showPerPage}
             >
               {pageSizeOptions.map((opt) => (
                 <option key={opt} value={opt}>
-                  {opt} / หน้า
+                  {formatMsg(t.common.perPageOption, { n: opt })}
                 </option>
               ))}
             </select>
@@ -88,8 +93,8 @@ export function Pagination({
           onClick={() => onPageChange(1)}
           disabled={isFirstPage}
           className="p-1.5 sm:p-2 rounded-xl border border-border bg-card text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
-          aria-label="หน้าแรก"
-          title="หน้าแรก"
+          aria-label={t.common.firstPage}
+          title={t.common.firstPage}
         >
           <ChevronsLeft className="w-4 h-4 shrink-0" />
         </button>
@@ -100,8 +105,8 @@ export function Pagination({
           onClick={() => onPageChange(safeCurrentPage - 1)}
           disabled={isFirstPage}
           className="p-1.5 sm:p-2 rounded-xl border border-border bg-card text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
-          aria-label="หน้าก่อนหน้า"
-          title="หน้าก่อนหน้า"
+          aria-label={t.common.prevPage}
+          title={t.common.prevPage}
         >
           <ChevronLeft className="w-4 h-4 shrink-0" />
         </button>
@@ -145,8 +150,8 @@ export function Pagination({
           onClick={() => onPageChange(safeCurrentPage + 1)}
           disabled={isLastPage}
           className="p-1.5 sm:p-2 rounded-xl border border-border bg-card text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
-          aria-label="หน้าถัดไป"
-          title="หน้าถัดไป"
+          aria-label={t.common.nextPage}
+          title={t.common.nextPage}
         >
           <ChevronRight className="w-4 h-4 shrink-0" />
         </button>
@@ -157,8 +162,8 @@ export function Pagination({
           onClick={() => onPageChange(totalPages)}
           disabled={isLastPage}
           className="p-1.5 sm:p-2 rounded-xl border border-border bg-card text-foreground hover:bg-muted disabled:opacity-40 disabled:cursor-not-allowed transition-all cursor-pointer"
-          aria-label="หน้าสุดท้าย"
-          title="หน้าสุดท้าย"
+          aria-label={t.common.lastPage}
+          title={t.common.lastPage}
         >
           <ChevronsRight className="w-4 h-4 shrink-0" />
         </button>

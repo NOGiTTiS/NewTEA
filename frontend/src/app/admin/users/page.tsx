@@ -9,6 +9,7 @@ import { Pagination } from '@/components/pagination'
 import { paginateArray } from '@/lib/pagination'
 import { useSession } from '@/lib/auth-client'
 import { useBrandingStore } from '@/lib/branding-store'
+import { formatMsg, useT } from '@/lib/i18n'
 import {
   Users,
   Shield,
@@ -63,6 +64,7 @@ const ROLE_OPTIONS = [
 ]
 
 export default function UserManagementPage() {
+  const { t } = useT()
   const { data: session } = useSession()
   const { shortSystemName } = useBrandingStore()
   const currentUserId = session?.user?.id
@@ -380,9 +382,9 @@ export default function UserManagementPage() {
   return (
     <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
-        title="จัดการบัญชีผู้ใช้และกำหนดสิทธิ์ (RBAC)"
-        description={`กำหนดบทบาทครูผู้สอน หัวหน้ากลุ่มสาระฯ ฝ่ายวิชาการ และผู้ดูแลระบบ ${shortSystemName}`}
-        badge={`${users.length} บัญชี`}
+        title={t.admin.users.pageTitle}
+        description={t.admin.users.pageDesc}
+        badge={formatMsg(t.common.itemsCount, { count: users.length })}
         actions={
           <div className="flex items-center gap-1.5 sm:gap-2">
             <button
@@ -390,10 +392,10 @@ export default function UserManagementPage() {
               onClick={() => loadUsers()}
               disabled={isLoading}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
-              title="รีเฟรชข้อมูล"
+              title={t.common.refresh}
             >
               <RefreshCw className={`w-3.5 h-3.5 ${isLoading ? 'animate-spin' : ''}`} />
-              <span className="hidden md:inline">รีเฟรช</span>
+              <span className="hidden md:inline">{t.common.refresh}</span>
             </button>
             <button
               type="button"
@@ -403,10 +405,10 @@ export default function UserManagementPage() {
                 setImportResult(null)
               }}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
-              title="นำเข้าไฟล์ Excel/CSV"
+              title={t.admin.users.btnImportUsers}
             >
               <Upload className="w-3.5 h-3.5 sm:w-4 sm:h-4 text-brand-500 shrink-0" />
-              <span className="hidden sm:inline">นำเข้าไฟล์</span>
+              <span className="hidden sm:inline">{t.admin.users.btnImportUsers}</span>
             </button>
             <button
               type="button"
@@ -414,8 +416,8 @@ export default function UserManagementPage() {
               className="inline-flex items-center gap-1 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-xs font-semibold text-white shadow-xs shadow-brand-500/25 transition-all cursor-pointer shrink-0"
             >
               <UserPlus className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
-              <span className="hidden xs:inline">เพิ่มผู้ใช้</span>
-              <span className="xs:hidden">เพิ่ม</span>
+              <span className="hidden xs:inline">{t.admin.users.btnAddUser}</span>
+              <span className="xs:hidden">{t.common.add}</span>
             </button>
           </div>
         }

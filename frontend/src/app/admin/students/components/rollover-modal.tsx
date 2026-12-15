@@ -13,6 +13,7 @@ import {
   Users,
   X
 } from 'lucide-react'
+import { useT } from '@/lib/i18n'
 
 export interface RolloverPreview {
   m6ActiveCount: number
@@ -60,6 +61,7 @@ export function RolloverModal({
   shortSystemName,
   onOpenImportStudents
 }: RolloverModalProps) {
+  const { t } = useT()
   if (!isOpen) return null
 
   return (
@@ -72,10 +74,10 @@ export function RolloverModal({
             </div>
             <div>
               <h3 className="font-bold text-base text-foreground">
-                ระบบเลื่อนชั้นปีการศึกษา (Year-End Rollover Wizard)
+                {t.admin.students.rolloverTitle}
               </h3>
               <p className="text-xs text-muted-foreground">
-                ดำเนินการเปลี่ยนผ่านปีการศึกษา: ม.6 จบการศึกษา, เลื่อนชั้น ม.4-ม.5, และรับ ม.4 ใหม่
+                {t.admin.students.rolloverDesc}
               </p>
             </div>
           </div>

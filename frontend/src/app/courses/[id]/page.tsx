@@ -62,6 +62,7 @@ import {
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from '@/lib/auth-client'
+import { formatMsg, getDepartmentLabel, useT } from '@/lib/i18n'
 import {
   detectHeaderRow,
   isMultiCellGrid,
@@ -132,6 +133,7 @@ function parseSubscores(raw: unknown, defaultCount: number, defaultLevel: number
 export default function CourseGradebookPage() {
   const params = useParams()
   const courseId = params?.id as string
+  const { t, locale } = useT()
 
   const [course, setCourse] = React.useState<CourseDetail | null>(null)
   const [rooms, setRooms] = React.useState<string[]>([])
@@ -1308,6 +1310,7 @@ export default function CourseGradebookPage() {
           roomLabel,
           courseCode: course?.courseCode,
           studentCount,
+          language: locale,
           timestamp: Date.now()
         }
       },
@@ -1343,7 +1346,7 @@ export default function CourseGradebookPage() {
       }
       notifyAutoSGSExtension('SCORES_MIDTERM', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกคะแนนก่อนกลางภาค+กลางภาค ${roomLabel} (${targetCols.length} ช่อง, ${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
+        `${t.gradebook.autoSgsCopiedToast} (${roomLabel} · ${targetCols.length} cols, ${sortedStudents.length})`
       )
       return
     }
@@ -1351,18 +1354,18 @@ export default function CourseGradebookPage() {
     if (mode === 'SCORES_FINAL') {
       const targetCols = scoreColumns.filter((col) => col.periodType === 3 || col.periodType === 4)
       if (targetCols.length === 0) {
-        toast.warning('ไม่พบคอลัมน์คะแนนช่วงหลังกลางภาคหรือปลายภาค')
+        toast.warning(locale === 'en' ? 'No Post-Midterm or Final score columns found' : 'ไม่พบคอลัมน์คะแนนช่วงหลังกลางภาคหรือปลายภาค')
         return
       }
       const tsv = formatAutoSGSText('SCORES_FINAL', sortedStudents, scoreColumns)
       const ok = await copyTextToClipboard(tsv)
       if (!ok) {
-        toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
+        toast.error(locale === 'en' ? 'Clipboard permission denied by browser' : 'ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
         return
       }
       notifyAutoSGSExtension('SCORES_FINAL', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกคะแนนหลังกลางภาค+ปลายภาค ${roomLabel} (${targetCols.length} ช่อง, ${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
+        `${t.gradebook.autoSgsCopiedToast} (${roomLabel} · ${targetCols.length} cols, ${sortedStudents.length})`
       )
       return
     }
@@ -1371,12 +1374,12 @@ export default function CourseGradebookPage() {
       const tsv = formatAutoSGSText('DESIRABLE', sortedStudents, scoreColumns)
       const ok = await copyTextToClipboard(tsv)
       if (!ok) {
-        toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
+        toast.error(locale === 'en' ? 'Clipboard permission denied by browser' : 'ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
         return
       }
       notifyAutoSGSExtension('DESIRABLE', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกคุณลักษณะ 8 ช่อง ${roomLabel} (${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
+        `${t.gradebook.autoSgsCopiedToast} (${roomLabel} · 8 cols, ${sortedStudents.length})`
       )
       return
     }
@@ -1385,12 +1388,12 @@ export default function CourseGradebookPage() {
       const tsv = formatAutoSGSText('READING', sortedStudents, scoreColumns)
       const ok = await copyTextToClipboard(tsv)
       if (!ok) {
-        toast.error('ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
+        toast.error(locale === 'en' ? 'Clipboard permission denied by browser' : 'ไม่สามารถคัดลอกลงคลิปบอร์ดได้ (เบราว์เซอร์บล็อกสิทธิ์ Clipboard)')
         return
       }
       notifyAutoSGSExtension('READING', tsv, roomLabel, sortedStudents.length)
       toast.success(
-        `คัดลอกการอ่าน คิดวิเคราะห์ฯ 5 ช่อง ${roomLabel} (${sortedStudents.length} คน) สำหรับ AutoSGS Web / .exe เรียบร้อยแล้ว`
+        `${t.gradebook.autoSgsCopiedToast} (${roomLabel} · 5 cols, ${sortedStudents.length})`
       )
       return
     }
@@ -2713,11 +2716,11 @@ export default function CourseGradebookPage() {
   return (
     <RoleGuard>
       <DashboardShell
-      title={course ? `${course.courseCode} - ${course.courseName}` : 'สมุดบันทึกคะแนน'}
+      title={course ? `${course.courseCode} - ${course.courseName}` : t.courses.openGradebook}
       description={
         course
-          ? `${course.department} • ${course.credits} หน่วยกิต (${course.totalHours} คาบ) • รวม ${activeStudents.length} คน${inactiveStudents.length > 0 ? ` (+${inactiveStudents.length} ย้าย/พ้นสภาพ)` : ''}`
-          : 'ตารางบันทึกคะแนนรายวิชา'
+          ? `${getDepartmentLabel(course.department, locale)} • ${course.credits} ${t.courses.credits} (${course.totalHours} ${locale === 'en' ? 'hrs' : 'คาบ'}) • ${formatMsg(t.common.studentsCount, { count: activeStudents.length })}${inactiveStudents.length > 0 ? ` (+${inactiveStudents.length} ${t.gradebook.inactiveStudentBadge})` : ''}`
+          : t.gradebook.loadingGradebook
       }
       badge={course ? course.courseCode : 'Gradebook'}
       fullWidth={true}
@@ -2728,19 +2731,19 @@ export default function CourseGradebookPage() {
             {saveStatus === 'saving' && (
               <>
                 <Clock className="w-3.5 h-3.5 text-amber-500 animate-spin shrink-0" />
-                <span className="hidden sm:inline text-amber-600 dark:text-amber-400">กำลังบันทึก...</span>
+                <span className="hidden sm:inline text-amber-600 dark:text-amber-400">{t.gradebook.savingStatus}</span>
               </>
             )}
             {saveStatus === 'saved' && (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span className="hidden sm:inline text-emerald-600 dark:text-emerald-400">บันทึกอัตโนมัติแล้ว</span>
+                <span className="hidden sm:inline text-emerald-600 dark:text-emerald-400">{t.gradebook.savedStatus}</span>
               </>
             )}
             {saveStatus === 'error' && (
               <>
                 <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                <span className="hidden sm:inline text-red-600 dark:text-red-400">เกิดข้อผิดพลาด</span>
+                <span className="hidden sm:inline text-red-600 dark:text-red-400">{t.gradebook.unsavedStatus}</span>
               </>
             )}
           </div>
@@ -2751,10 +2754,10 @@ export default function CourseGradebookPage() {
             onClick={handleSyncCourseStudents}
             disabled={isSyncingStudents}
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0 disabled:opacity-50"
-            title="ดึงรายชื่อนักเรียนใหม่และอัปเดตเลขที่ตามเกณฑ์ SGS"
+            title={t.common.refresh}
           >
             <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400 ${isSyncingStudents ? 'animate-spin' : ''}`} />
-            <span className="hidden xl:inline">ซิงค์รายชื่อ</span>
+            <span className="hidden xl:inline">{t.common.refresh}</span>
           </button>
 
           {/* Course Info & PP5 Attachments Button */}
@@ -2762,10 +2765,10 @@ export default function CourseGradebookPage() {
             type="button"
             onClick={handleOpenCourseInfo}
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title="จัดการข้อมูลรายวิชา คำอธิบายรายวิชา และเอกสารแนบ ปพ.5 (เวลาเรียน/SGS)"
+            title={t.gradebook.btnAttachments}
           >
             <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-            <span className="hidden lg:inline">เอกสารแนบ ปพ.5</span>
+            <span className="hidden lg:inline">{t.gradebook.btnAttachments}</span>
           </button>
 
           {/* Print PP5 Report Button */}
@@ -2774,10 +2777,10 @@ export default function CourseGradebookPage() {
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title="พิมพ์เล่ม ปพ.5 ฉบับสมบูรณ์ (7 องค์ประกอบ)"
+            title={t.gradebook.btnPp5}
           >
             <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-            <span className="hidden md:inline">พิมพ์ ปพ.5</span>
+            <span className="hidden md:inline">{t.gradebook.btnPp5}</span>
           </Link>
 
           {/* Print 0 / ร / มส. Official Memo Button */}
@@ -2786,10 +2789,10 @@ export default function CourseGradebookPage() {
             target="_blank"
             rel="noopener noreferrer"
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title="พิมพ์บันทึกข้อความชี้แจงเหตุผลนักเรียนติด 0 ร มส."
+            title={t.gradebook.btnMemo}
           >
             <FileWarning className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-rose-600 dark:text-rose-400" />
-            <span className="hidden lg:inline">บันทึก 0 ร มส.</span>
+            <span className="hidden lg:inline">{t.gradebook.btnMemo}</span>
             {failingMemoCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold">
                 {failingMemoCount}
@@ -2802,10 +2805,10 @@ export default function CourseGradebookPage() {
             type="button"
             onClick={() => setIsColumnModalOpen(true)}
             className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title="จัดการช่องคะแนนและสัดส่วนคะแนน"
+            title={t.gradebook.btnEditColumns}
           >
             <Settings2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-            <span className="hidden sm:inline">ช่องคะแนน</span>
+            <span className="hidden sm:inline">{t.gradebook.btnEditColumns}</span>
           </button>
 
           {/* Submit Verification Button */}
@@ -2820,17 +2823,17 @@ export default function CourseGradebookPage() {
               setIsVerificationModalOpen(true)
             }}
             className="flex items-center gap-1 sm:gap-1.5 px-2.5 py-1.5 sm:px-3.5 sm:py-2 rounded-xl bg-brand-500 hover:bg-brand-600 active:scale-98 text-white text-xs font-semibold shadow-xs shadow-brand-500/20 transition-all cursor-pointer shrink-0"
-            title="ส่งตรวจคะแนนตามระยะที่วิชาการกำหนด"
+            title={t.gradebook.btnSubmitVerify}
           >
             <Send className="w-3.5 h-3.5 shrink-0" />
-            <span className="hidden sm:inline">ส่งตรวจคะแนน</span>
-            <span className="sm:hidden">ส่งตรวจ</span>
+            <span className="hidden sm:inline">{t.gradebook.btnSubmitVerify}</span>
+            <span className="sm:hidden">{t.gradebook.btnSubmitVerify}</span>
           </button>
 
           <Link
             href="/courses"
             className="p-1.5 sm:p-2 rounded-xl border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-all shrink-0"
-            title="กลับหน้ารายวิชา"
+            title={t.gradebook.backToCourses}
           >
             <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           </Link>
@@ -2845,13 +2848,13 @@ export default function CourseGradebookPage() {
               <div className="flex items-center gap-2">
                 <span className="text-xs font-bold text-foreground flex items-center gap-1.5">
                   <ShieldCheck className="w-4 h-4 text-brand-600 dark:text-brand-400" />
-                  <span>สถานะการส่งตรวจ 3 ระยะ:</span>
+                  <span>{locale === 'en' ? '3-Phase Verification Status:' : 'สถานะการส่งตรวจ 3 ระยะ:'}</span>
                 </span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 flex-1 md:max-w-2xl">
                 {[1, 2, 3].map((r) => {
                   const ver = course.verifications?.find((v) => v.round === r)
-                  const roundTitle = r === 1 ? '1. ก่อนกลางภาค' : r === 2 ? '2. กลางภาค' : '3. ปลายภาค + SGS'
+                  const roundTitle = r === 1 ? t.home.phase1Label : r === 2 ? t.home.phase2Label : t.home.phase3Label
 
                   const isSubmitted = ver?.teacherSubmitted
                   const isDeptApproved = ver?.deptHeadStatus === 'APPROVED'
@@ -2859,23 +2862,23 @@ export default function CourseGradebookPage() {
                   const isAcademicApproved = ver?.academicStatus === 'APPROVED'
                   const isAcademicRevise = ver?.academicStatus === 'REVISE'
 
-                  let statusText = 'ยังไม่ส่งตรวจ'
+                  let statusText = t.status.pending
                   let badgeClass = 'bg-muted/70 text-muted-foreground border-border/60'
 
                   if (isAcademicApproved) {
-                    statusText = 'วิชาการอนุมัติแล้ว'
+                    statusText = t.status.approved
                     badgeClass = 'bg-emerald-50 dark:bg-emerald-950/70 text-emerald-700 dark:text-emerald-300 border-emerald-300 dark:border-emerald-800'
                   } else if (isAcademicRevise || isDeptRevise) {
-                    statusText = 'ส่งกลับแก้ไข'
+                    statusText = t.status.revise
                     badgeClass = 'bg-red-50 dark:bg-red-950/70 text-red-700 dark:text-red-300 border-red-300 dark:border-red-800'
                   } else if (isDeptApproved) {
-                    statusText = 'หัวหน้ากลุ่มสาระฯ รับรอง'
+                    statusText = locale === 'en' ? 'Dept. Approved' : 'หัวหน้ากลุ่มสาระฯ รับรอง'
                     badgeClass = 'bg-blue-50 dark:bg-blue-950/70 text-blue-700 dark:text-blue-300 border-blue-300 dark:border-blue-800'
                   } else if (ver?.unlockRequested) {
-                    statusText = 'ขอปลดล็อกแก้ไข (รออนุมัติ)'
+                    statusText = locale === 'en' ? 'Unlock Requested' : 'ขอปลดล็อกแก้ไข (รออนุมัติ)'
                     badgeClass = 'bg-sky-50 dark:bg-sky-950/70 text-sky-700 dark:text-sky-300 border-sky-300 dark:border-sky-800 animate-pulse'
                   } else if (isSubmitted) {
-                    statusText = 'ส่งตรวจแล้ว (รอตรวจ)'
+                    statusText = t.status.submitted
                     badgeClass = 'bg-amber-50 dark:bg-amber-950/70 text-amber-700 dark:text-amber-300 border-amber-300 dark:border-amber-800'
                   }
 
@@ -2987,7 +2990,7 @@ export default function CourseGradebookPage() {
             }`}
           >
             <Clock className="w-4 h-4 shrink-0" />
-            <span>บันทึกเวลาเรียน (Attendance)</span>
+            <span>{t.gradebook.tabAttendance}</span>
           </button>
 
           <button
@@ -3000,7 +3003,7 @@ export default function CourseGradebookPage() {
             }`}
           >
             <Layers className="w-4 h-4 shrink-0" />
-            <span>1. บันทึกคะแนน (Gradebook)</span>
+            <span>{t.gradebook.tabScores}</span>
           </button>
 
           <button
@@ -3013,7 +3016,7 @@ export default function CourseGradebookPage() {
             }`}
           >
             <Award className="w-4 h-4 shrink-0" />
-            <span>2. คุณลักษณะอันพึงประสงค์ (8 ข้อ)</span>
+            <span>{t.gradebook.tabCharacteristics}</span>
           </button>
 
           <button
@@ -3026,7 +3029,7 @@ export default function CourseGradebookPage() {
             }`}
           >
             <BookOpen className="w-4 h-4 shrink-0" />
-            <span>3. การอ่าน คิดวิเคราะห์ และเขียน (5 ข้อ)</span>
+            <span>{t.gradebook.tabReading}</span>
           </button>
 
           <button
@@ -3039,7 +3042,7 @@ export default function CourseGradebookPage() {
             }`}
           >
             <Compass className="w-4 h-4 shrink-0" />
-            <span>4. สมรรถนะสำคัญ (5 ด้าน)</span>
+            <span>{t.gradebook.tabCompetency}</span>
           </button>
         </div>
 
@@ -3049,7 +3052,7 @@ export default function CourseGradebookPage() {
           <div className="flex items-center gap-3 flex-wrap">
             <div className="flex items-center gap-2">
               <label htmlFor="room-select" className="text-xs font-bold text-muted-foreground whitespace-nowrap">
-                ห้องเรียน:
+                {t.common.room}:
               </label>
               <div className="relative">
                 <select
@@ -3058,16 +3061,16 @@ export default function CourseGradebookPage() {
                   onChange={(e) => setSelectedRoomTab(e.target.value)}
                   className="appearance-none pl-3 pr-8 py-1.5 text-xs font-bold rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 cursor-pointer shadow-xs min-w-44"
                 >
-                  <option value="ALL">★ รวมทุกห้อง ({activeStudents.length} คน) [ภาพรวม]</option>
+                  <option value="ALL">★ {t.gradebook.allRoomsTab} ({formatMsg(t.common.studentsCount, { count: activeStudents.length })})</option>
                   {sortRooms(rooms).map((room) => {
                     const countInRoom = roomCountsMap.get(room) ?? 0
                     const isMyRoom = myAssignedRooms.includes(room)
-                    const roomTeacher = courseTeachers.find((t) => parseAssignedRooms(t.assignedRooms).includes(room))
+                    const roomTeacher = courseTeachers.find((ct) => parseAssignedRooms(ct.assignedRooms).includes(room))
                     const label = hasMultipleTeachers
                       ? isMyRoom
-                        ? `ห้อง ม.${room} (ห้องของฉัน - ${countInRoom} คน)`
-                        : `ห้อง ม.${room} (${roomTeacher?.user?.name || 'ครูท่านอื่น'} - ${countInRoom} คน)`
-                      : `ห้อง ม.${room} (${countInRoom} คน)`
+                        ? `${t.gradebook.roomTabPrefix} ${room} (${locale === 'en' ? 'My Room' : 'ห้องของฉัน'} - ${formatMsg(t.common.studentsCount, { count: countInRoom })})`
+                        : `${t.gradebook.roomTabPrefix} ${room} (${roomTeacher?.user?.name || (locale === 'en' ? 'Other' : 'ครูท่านอื่น')} - ${formatMsg(t.common.studentsCount, { count: countInRoom })})`
+                      : `${t.gradebook.roomTabPrefix} ${room} (${formatMsg(t.common.studentsCount, { count: countInRoom })})`
 
                     return (
                       <option key={room} value={room}>
@@ -3126,25 +3129,25 @@ export default function CourseGradebookPage() {
                   title="คัดลอกคะแนนช่วงก่อนกลางภาคและกลางภาคครบทุกคนในห้อง สำหรับนำไปกรอกบน SGS ด้วย AutoSGS (F2)"
                 >
                   <ClipboardCopy className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
-                  <span>คัดลอกสำหรับ AutoSGS ก่อนกลางภาค+กลางภาค</span>
+                  <span>{t.gradebook.btnCopySgsMidterm}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleExportToAutoSGS('SCORES_FINAL')}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-card hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer shadow-xs"
-                  title="คัดลอกคะแนนช่วงหลังกลางภาคและปลายภาคครบทุกคนในห้อง สำหรับนำไปกรอกบน SGS ด้วย AutoSGS (F2)"
+                  title={t.gradebook.btnCopySgsFinal}
                 >
                   <ClipboardCopy className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
-                  <span>คัดลอกสำหรับ AutoSGS หลังกลางภาค+ปลายภาค</span>
+                  <span>{t.gradebook.btnCopySgsFinal}</span>
                 </button>
                 <a
                   href={AUTOSGS_WEB_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 transition-all"
-                  title="เปิดหน้า AutoSGS Web (Bookmarklet / Extension ไม่ต้องโหลด .exe)"
+                  title={t.gradebook.btnOpenAutoSgsWeb}
                 >
-                  <span>⚡ AutoSGS Web</span>
+                  <span>{t.gradebook.btnOpenAutoSgsWeb}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
@@ -3194,16 +3197,16 @@ export default function CourseGradebookPage() {
                   title="คัดลอก 8 ช่อง + 4 Tab สำหรับ AutoSGS"
                 >
                   <ClipboardCopy className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
-                  <span>คัดลอก AutoSGS (8 ช่อง)</span>
+                  <span>{t.gradebook.btnCopySgsTraits}</span>
                 </button>
                 <a
                   href={AUTOSGS_WEB_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 transition-all"
-                  title="เปิดหน้า AutoSGS Web (Bookmarklet / Extension ไม่ต้องโหลด .exe)"
+                  title={t.gradebook.btnOpenAutoSgsWeb}
                 >
-                  <span>⚡ AutoSGS Web</span>
+                  <span>{t.gradebook.btnOpenAutoSgsWeb}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
@@ -3253,16 +3256,16 @@ export default function CourseGradebookPage() {
                   title="คัดลอก 5 ช่อง + 3 Tab สำหรับ AutoSGS"
                 >
                   <ClipboardCopy className="w-3.5 h-3.5 text-brand-600 dark:text-brand-400" />
-                  <span>คัดลอก AutoSGS (5 ช่อง)</span>
+                  <span>{t.gradebook.btnCopySgsReading}</span>
                 </button>
                 <a
                   href={AUTOSGS_WEB_URL}
                   target="_blank"
                   rel="noopener noreferrer"
                   className="inline-flex items-center gap-1 text-[11px] font-semibold text-brand-700 dark:text-brand-300 px-2.5 py-1.5 rounded-xl bg-brand-50 dark:bg-brand-950 border border-brand-200 dark:border-brand-800 hover:bg-brand-100 transition-all"
-                  title="เปิดหน้า AutoSGS Web (Bookmarklet / Extension ไม่ต้องโหลด .exe)"
+                  title={t.gradebook.btnOpenAutoSgsWeb}
                 >
-                  <span>⚡ AutoSGS Web</span>
+                  <span>{t.gradebook.btnOpenAutoSgsWeb}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
@@ -3473,13 +3476,13 @@ export default function CourseGradebookPage() {
                   <tr>
                     <td colSpan={columns.length} className="text-center py-16 text-muted-foreground">
                       <Clock className="w-6 h-6 mx-auto mb-2 animate-spin text-brand-500" />
-                      กำลังโหลดข้อมูลตารางคะแนน...
+                      {t.gradebook.loadingGradebook}
                     </td>
                   </tr>
                 ) : filteredStudents.length === 0 ? (
                   <tr>
                     <td colSpan={columns.length} className="text-center py-16 text-muted-foreground">
-                      ไม่พบข้อมูลนักเรียนในห้องที่เลือก
+                      {t.common.noData}
                     </td>
                   </tr>
                 ) : (
@@ -4131,10 +4134,10 @@ export default function CourseGradebookPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-base text-foreground leading-tight">
-                    ส่งตรวจคะแนนตามระยะ (Verification Submission)
+                    {t.gradebook.verifyModalTitle}
                   </h3>
                   <p className="text-[11px] text-muted-foreground">
-                    วิชา {course?.courseCode} {course?.courseName}
+                    {course?.courseCode} {course?.courseName}
                   </p>
                 </div>
               </div>
@@ -4150,7 +4153,7 @@ export default function CourseGradebookPage() {
             {/* Round Selection Cards */}
             <div className="space-y-2">
               <label className="font-bold text-xs text-foreground block">
-                เลือกระยะที่ต้องการส่งตรวจ:
+                {t.gradebook.verifySelectPhase}:
               </label>
               <div className="grid grid-cols-1 gap-2.5">
                 {[
@@ -4303,7 +4306,7 @@ export default function CourseGradebookPage() {
                 onClick={() => setIsVerificationModalOpen(false)}
                 className="px-3.5 py-2 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
               >
-                ยกเลิก
+                {t.common.cancel}
               </button>
               {(() => {
                 const currentVer = course?.verifications?.find((v) => v.round === selectedRoundToSubmit)
@@ -4335,13 +4338,11 @@ export default function CourseGradebookPage() {
                         title="ขอปลดล็อกเพื่อแก้ไขคะแนน (เช่น นร. ส่งงานย้อนหลัง หรือส่งงานแก้ตัว)"
                       >
                         <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                        <span>ขอปลดล็อกแก้ไขคะแนน</span>
+                        <span>{t.gradebook.btnRequestUnlock}</span>
                       </button>
                     </div>
                   )
                 }
-
-                const isResubmit = currentVer?.deptHeadStatus === 'REVISE' || currentVer?.academicStatus === 'REVISE'
 
                 return (
                   <button
@@ -4353,10 +4354,8 @@ export default function CourseGradebookPage() {
                     <Send className="w-3.5 h-3.5 shrink-0" />
                     <span>
                       {isSubmittingVerification
-                        ? 'กำลังส่งตรวจ...'
-                        : isResubmit
-                        ? `ยืนยันส่งตรวจอีกครั้ง (ระยะที่ ${selectedRoundToSubmit})`
-                        : `ยืนยันส่งตรวจ (ระยะที่ ${selectedRoundToSubmit})`}
+                        ? t.common.saving
+                        : `${t.gradebook.verifySubmitBtn} (${selectedRoundToSubmit})`}
                     </span>
                   </button>
                 )
@@ -4377,10 +4376,10 @@ export default function CourseGradebookPage() {
                 </div>
                 <div>
                   <h3 className="font-bold text-base text-foreground leading-tight">
-                    ขอปลดล็อกแก้ไขคะแนน
+                    {t.gradebook.unlockModalTitle}
                   </h3>
                   <p className="text-[11px] text-muted-foreground">
-                    วิชา {course?.courseCode} - ระยะที่ {unlockRoundToRequest} ({unlockRoundToRequest === 1 ? 'ก่อนกลางภาค' : unlockRoundToRequest === 2 ? 'กลางภาค' : 'ปลายภาค + SGS'})
+                    {course?.courseCode} - {locale === 'en' ? `Phase ${unlockRoundToRequest}` : `ระยะที่ ${unlockRoundToRequest}`}
                   </p>
                 </div>
               </div>
@@ -4396,13 +4395,13 @@ export default function CourseGradebookPage() {
             <form onSubmit={handleRequestUnlock} className="space-y-4 text-xs">
               <div className="space-y-1.5">
                 <label className="font-semibold text-foreground block">
-                  เหตุผลและความจำเป็นในการขอแก้ไขคะแนน: <span className="text-red-500">*</span>
+                  {t.gradebook.unlockReasonLabel}: <span className="text-red-500">*</span>
                 </label>
                 <textarea
                   rows={3}
                   value={unlockReasonInput}
                   onChange={(e) => setUnlockReasonInput(e.target.value)}
-                  placeholder="เช่น นักเรียน ม.4.1 เลขที่ 15, 23 ส่งงานแก้ตัวชิ้นที่ 2 ย้อนหลัง ขอปรับแก้คะแนนจาก 0 เป็น 8"
+                  placeholder={t.gradebook.unlockReasonPlaceholder}
                   className="w-full p-3 rounded-xl bg-background border border-border text-foreground placeholder:text-muted-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 resize-none text-xs"
                   required
                 />
@@ -4442,7 +4441,7 @@ export default function CourseGradebookPage() {
                   onClick={() => setIsUnlockModalOpen(false)}
                   className="px-3.5 py-2 rounded-xl border border-border hover:bg-muted text-xs font-semibold text-foreground transition-all cursor-pointer"
                 >
-                  ยกเลิก
+                  {t.common.cancel}
                 </button>
                 <button
                   type="submit"
@@ -4450,7 +4449,7 @@ export default function CourseGradebookPage() {
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-600 active:scale-98 text-white text-xs font-bold shadow-xs shadow-amber-500/20 transition-all cursor-pointer disabled:opacity-50"
                 >
                   <RotateCcw className="w-3.5 h-3.5 shrink-0" />
-                  <span>{isSubmittingUnlock ? 'กำลังส่งคำขอ...' : 'ยืนยันยื่นคำขอปลดล็อก'}</span>
+                  <span>{isSubmittingUnlock ? t.common.saving : t.gradebook.unlockSubmitBtn}</span>
                 </button>
               </div>
             </form>
