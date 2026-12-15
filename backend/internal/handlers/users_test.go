@@ -2,6 +2,10 @@ package handlers
 
 import (
 	"testing"
+
+	"newtea-backend/internal/models"
+
+	"github.com/gofiber/fiber/v2"
 )
 
 func TestValidRolesList(t *testing.T) {
@@ -72,5 +76,44 @@ func TestValidateNewPasswordLength(t *testing.T) {
 	}
 	if msg := validateNewPasswordLength("StrongPass123"); msg != "" {
 		t.Errorf("unexpected error for valid password: %s", msg)
+	}
+}
+
+func TestCanManageTargetUser(t *testing.T) {
+	superAdmin := &models.User{ID: "sa-1", Role: "SUPER_ADMIN"}
+	admin := &models.User{ID: "ad-1", Role: "ADMIN"}
+
+	tests := []struct {
+		name          string
+		actor         *models.User
+		targetRole    string
+		requestedRole string
+		wantStatus    int
+	}{
+		{"SUPER_ADMIN manages SUPER_ADMIN", superAdmin, "SUPER_ADMIN", "ADMIN", 0},
+		{"SUPER_ADMIN promotes to SUPER_ADMIN", superAdmin, "TEACHER", "SUPER_ADMIN", 0},
+		{"ADMIN manages TEACHER", admin, "TEACHER", "DEPT_HEAD", 0},
+		{"ADMIN creates ADMIN", admin, "", "ADMIN", 0},
+		{"ADMIN blocked from editing SUPER_ADMIN", admin, "SUPER_ADMIN", "TEACHER", fiber.StatusForbidden},
+		{"ADMIN blocked from deleting/resetting SUPER_ADMIN", admin, "SUPER_ADMIN", "", fiber.StatusForbidden},
+		{"ADMIN blocked from creating SUPER_ADMIN", admin, "", "SUPER_ADMIN", fiber.StatusForbidden},
+		{"ADMIN blocked from promoting to SUPER_ADMIN", admin, "TEACHER", "SUPER_ADMIN", fiber.StatusForbidden},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			fe := canManageTargetUser(tc.actor, tc.targetRole, tc.requestedRole)
+			if tc.wantStatus == 0 && fe != nil {
+				t.Fatalf("expected nil error, got %d (%s)", fe.Code, fe.Message)
+			}
+			if tc.wantStatus != 0 {
+				if fe == nil {
+					t.Fatalf("expected error status %d, got nil", tc.wantStatus)
+				}
+				if fe.Code != tc.wantStatus {
+					t.Fatalf("expected status %d, got %d", tc.wantStatus, fe.Code)
+				}
+			}
+		})
 	}
 }

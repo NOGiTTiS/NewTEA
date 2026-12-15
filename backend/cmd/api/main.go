@@ -268,6 +268,20 @@ func main() {
 	// Assessment Criteria 3D (Tab 3 in /admin/settings)
 	admin.Put("/settings/assessment-criteria", handlers.UpdateAssessmentCriteria)
 
+	// User & Role Management (RBAC & Full CRUD & Import; SUPER_ADMIN accounts protected in handlers)
+	admin.Get("/users", handlers.GetUsers)
+	admin.Get("/users/template", handlers.GetUserTemplate)
+	admin.Get("/users/template.xlsx", handlers.GetUserTemplateXlsx)
+	admin.Get("/templates/users", handlers.GetUserTemplate)
+	admin.Get("/templates/users.xlsx", handlers.GetUserTemplateXlsx)
+	admin.Post("/users", handlers.CreateUser)
+	admin.Post("/users/import", strictLimiter, handlers.ImportUsers)
+	admin.Put("/users/:id", handlers.UpdateUser)
+	admin.Delete("/users/:id", handlers.DeleteUser)
+	admin.Post("/users/:id/reset-password", handlers.ResetUserPassword)
+	admin.Patch("/users/:id/role", handlers.UpdateUserRole)
+	admin.Patch("/users/:id/department", handlers.UpdateUserDepartment)
+
 	// ==========================================
 	// 7. Super Administrator Only Routes (SUPER_ADMIN)
 	// ==========================================
@@ -283,20 +297,6 @@ func main() {
 	superAdmin.Get("/settings", handlers.GetAllSettings)
 	superAdmin.Put("/settings", handlers.UpdateSystemSettings)
 	superAdmin.Post("/settings/upload-image", handlers.UploadSettingImage)
-
-	// User & Role Management (RBAC & Full CRUD & Import)
-	superAdmin.Get("/users", handlers.GetUsers)
-	superAdmin.Get("/users/template", handlers.GetUserTemplate)
-	superAdmin.Get("/users/template.xlsx", handlers.GetUserTemplateXlsx)
-	superAdmin.Get("/templates/users", handlers.GetUserTemplate)
-	superAdmin.Get("/templates/users.xlsx", handlers.GetUserTemplateXlsx)
-	superAdmin.Post("/users", handlers.CreateUser)
-	superAdmin.Post("/users/import", strictLimiter, handlers.ImportUsers)
-	superAdmin.Put("/users/:id", handlers.UpdateUser)
-	superAdmin.Delete("/users/:id", handlers.DeleteUser)
-	superAdmin.Post("/users/:id/reset-password", handlers.ResetUserPassword)
-	superAdmin.Patch("/users/:id/role", handlers.UpdateUserRole)
-	superAdmin.Patch("/users/:id/department", handlers.UpdateUserDepartment)
 
 	// Graceful Shutdown on SIGINT / SIGTERM
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM)

@@ -23,6 +23,20 @@ import (
 // ValidRoles lists supported roles in NewTEA
 var ValidRoles = []string{"SUPER_ADMIN", "ADMIN", "ACADEMIC", "DEPT_HEAD", "TEACHER", "ADVISOR"}
 
+// canManageTargetUser enforces role hierarchy so ADMIN cannot create, promote to, or modify SUPER_ADMIN accounts
+func canManageTargetUser(actor *models.User, targetRole string, requestedRole string) *fiber.Error {
+	if middleware.IsSuperAdmin(actor) {
+		return nil
+	}
+	if strings.EqualFold(strings.TrimSpace(targetRole), "SUPER_ADMIN") {
+		return fiber.NewError(fiber.StatusForbidden, "เฉพาะผู้ดูแลระบบสูงสุด (SUPER_ADMIN) เท่านั้นที่สามารถจัดการบัญชี SUPER_ADMIN ได้")
+	}
+	if strings.EqualFold(strings.TrimSpace(requestedRole), "SUPER_ADMIN") {
+		return fiber.NewError(fiber.StatusForbidden, "เฉพาะผู้ดูแลระบบสูงสุด (SUPER_ADMIN) เท่านั้นที่สามารถกำหนดสิทธิ์ SUPER_ADMIN ได้")
+	}
+	return nil
+}
+
 // GetMe returns current authenticated user and their advisor assignments + profile stats
 func GetMe(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
@@ -284,7 +298,8 @@ func GetUsers(c *fiber.Ctx) error {
 
 	type UserDTO struct {
 		models.User
-		AdvisorRooms []string `json:"advisorRooms"`
+		AdvisorRooms  []string `json:"advisorRooms"`
+		IsPlaceholder bool     `json:"isPlaceholder,omitempty"`
 	}
 
 	userDTOs := make([]UserDTO, len(users))
@@ -294,8 +309,9 @@ func GetUsers(c *fiber.Ctx) error {
 			rooms = []string{}
 		}
 		userDTOs[i] = UserDTO{
-			User:         u,
-			AdvisorRooms: rooms,
+			User:          u,
+			AdvisorRooms:  rooms,
+			IsPlaceholder: services.IsPlaceholderEmail(u.Email),
 		}
 	}
 
@@ -360,6 +376,9 @@ func CreateUser(c *fiber.Ctx) error {
 	}
 	if !isValidRole {
 		return c.Status(400).JSON(fiber.Map{"error": "บทบาทผู้ใช้ไม่ถูกต้อง"})
+	}
+	if fe := canManageTargetUser(middleware.GetCurrentUser(c), "", input.Role); fe != nil {
+		return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
 	}
 
 	generatedPassword := ""
@@ -466,6 +485,9 @@ func UpdateUser(c *fiber.Ctx) error {
 	if !isValidRole {
 		return c.Status(400).JSON(fiber.Map{"error": "บทบาทผู้ใช้ไม่ถูกต้อง"})
 	}
+	if fe := canManageTargetUser(middleware.GetCurrentUser(c), "", input.Role); fe != nil {
+		return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+	}
 
 	var user models.User
 	currentUser := middleware.GetCurrentUser(c)
@@ -475,9 +497,16 @@ func UpdateUser(c *fiber.Ctx) error {
 			return fiber.NewError(404, "ไม่พบบัญชีผู้ใช้ในระบบ")
 		}
 
-		// Self-demotion safeguard for SUPER_ADMIN
+		if fe := canManageTargetUser(currentUser, user.Role, input.Role); fe != nil {
+			return fe
+		}
+
+		// Self-demotion safeguard for SUPER_ADMIN and ADMIN
 		if currentUser != nil && currentUser.ID == user.ID && user.Role == "SUPER_ADMIN" && input.Role != "SUPER_ADMIN" {
 			return fiber.NewError(400, "ไม่สามารถลดสิทธิ์บทบาทผู้ดูแลระบบสูงสุดของตนเองได้")
+		}
+		if currentUser != nil && currentUser.ID == user.ID && strings.EqualFold(user.Role, "ADMIN") && !strings.EqualFold(input.Role, "ADMIN") {
+			return fiber.NewError(400, "ไม่สามารถลดสิทธิ์บทบาทผู้ดูแลระบบของตนเองได้")
 		}
 
 		// Safety check: Prevent demoting the last SUPER_ADMIN
@@ -534,6 +563,10 @@ func DeleteUser(c *fiber.Ctx) error {
 		var user models.User
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&user).Error; err != nil {
 			return fiber.NewError(404, "ไม่พบบัญชีผู้ใช้ในระบบ")
+		}
+
+		if fe := canManageTargetUser(currentUser, user.Role, ""); fe != nil {
+			return fe
 		}
 
 		// Safeguard 2: Cannot delete last SUPER_ADMIN
@@ -600,6 +633,9 @@ func ResetUserPassword(c *fiber.Ctx) error {
 	var user models.User
 	if err := database.DB.Where("id = ?", id).First(&user).Error; err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "ไม่พบบัญชีผู้ใช้ในระบบ"})
+	}
+	if fe := canManageTargetUser(middleware.GetCurrentUser(c), user.Role, ""); fe != nil {
+		return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
 	}
 
 	hash, err := utils.HashPassword(input.Password)
@@ -678,15 +714,26 @@ func UpdateUserRole(c *fiber.Ctx) error {
 		})
 	}
 
-	var user models.User
 	currentUser := middleware.GetCurrentUser(c)
+	if fe := canManageTargetUser(currentUser, "", input.Role); fe != nil {
+		return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
+	}
+
+	var user models.User
 	err := database.DB.Transaction(func(tx *gorm.DB) error {
 		if err := tx.Clauses(clause.Locking{Strength: "UPDATE"}).Where("id = ?", id).First(&user).Error; err != nil {
 			return fiber.NewError(404, "User not found")
 		}
 
+		if fe := canManageTargetUser(currentUser, user.Role, input.Role); fe != nil {
+			return fe
+		}
+
 		if currentUser != nil && currentUser.ID == user.ID && user.Role == "SUPER_ADMIN" && input.Role != "SUPER_ADMIN" {
 			return fiber.NewError(400, "ไม่สามารถลดสิทธิ์บทบาทผู้ดูแลระบบสูงสุดของตนเองได้")
+		}
+		if currentUser != nil && currentUser.ID == user.ID && strings.EqualFold(user.Role, "ADMIN") && !strings.EqualFold(input.Role, "ADMIN") {
+			return fiber.NewError(400, "ไม่สามารถลดสิทธิ์บทบาทผู้ดูแลระบบของตนเองได้")
 		}
 
 		if user.Role == "SUPER_ADMIN" && input.Role != "SUPER_ADMIN" {
@@ -730,6 +777,9 @@ func UpdateUserDepartment(c *fiber.Ctx) error {
 	var user models.User
 	if err := database.DB.Where("id = ?", id).First(&user).Error; err != nil {
 		return c.Status(404).JSON(fiber.Map{"error": "User not found"})
+	}
+	if fe := canManageTargetUser(middleware.GetCurrentUser(c), user.Role, ""); fe != nil {
+		return c.Status(fe.Code).JSON(fiber.Map{"error": fe.Message})
 	}
 
 	user.Department = strings.TrimSpace(input.Department)

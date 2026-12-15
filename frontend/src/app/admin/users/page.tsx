@@ -41,6 +41,7 @@ interface UserItem {
   role: string
   department: string
   advisorRooms?: string[]
+  isPlaceholder?: boolean
   createdAt?: string
 }
 
@@ -68,6 +69,11 @@ export default function UserManagementPage() {
   const currentUserEmail = session?.user?.email
   const currentUserRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
   const isSuperAdmin = currentUserRole === 'SUPER_ADMIN'
+  const canManageUsers = isSuperAdmin || currentUserRole === 'ADMIN'
+  const assignableRoleOptions = React.useMemo(
+    () => (isSuperAdmin ? ROLE_OPTIONS : ROLE_OPTIONS.filter((r) => r.value !== 'SUPER_ADMIN')),
+    [isSuperAdmin]
+  )
 
   const [users, setUsers] = React.useState<UserItem[]>([])
   const [roleStats, setRoleStats] = React.useState<Record<string, number>>({})
@@ -97,7 +103,9 @@ export default function UserManagementPage() {
     totalProcessed: number
     createdCount: number
     updatedCount: number
+    mergedCount?: number
     errors: string[]
+    warnings?: string[]
     generatedCredentials?: Array<{ name: string; email: string; temporaryPassword: string }>
   } | null>(null)
 
@@ -155,13 +163,13 @@ export default function UserManagementPage() {
   }, [debouncedSearch, selectedRole, selectedDept])
 
   React.useEffect(() => {
-    if (!isSuperAdmin) return
+    if (!canManageUsers) return
     const controller = new AbortController()
     Promise.resolve().then(() => {
       if (!controller.signal.aborted) void loadUsers(controller.signal)
     })
     return () => controller.abort()
-  }, [isSuperAdmin, loadUsers])
+  }, [canManageUsers, loadUsers])
 
   // Quick inline role change
   const handleRoleChange = async (userId: string, newRole: string) => {
@@ -338,7 +346,9 @@ export default function UserManagementPage() {
           totalProcessed: number
           createdCount: number
           updatedCount: number
+          mergedCount?: number
           errors: string[]
+          warnings?: string[]
           generatedCredentials?: Array<{ name: string; email: string; temporaryPassword: string }>
         }
       }>('/api/users/import', uploadFile)
@@ -346,6 +356,8 @@ export default function UserManagementPage() {
       toast.success(res.message || 'นำเข้าข้อมูลผู้ใช้สำเร็จ')
       if (
         (res.result?.errors && res.result.errors.length > 0) ||
+        (res.result?.warnings && res.result.warnings.length > 0) ||
+        (res.result?.mergedCount && res.result.mergedCount > 0) ||
         (res.result?.generatedCredentials && res.result.generatedCredentials.length > 0)
       ) {
         setImportResult(res.result)
@@ -366,7 +378,7 @@ export default function UserManagementPage() {
   const paginatedUsers = paginateArray(users, currentPage, pageSize)
 
   return (
-    <RoleGuard allowedRoles={['SUPER_ADMIN']}>
+    <RoleGuard allowedRoles={['SUPER_ADMIN', 'ADMIN']}>
       <DashboardShell
         title="จัดการบัญชีผู้ใช้และกำหนดสิทธิ์ (RBAC)"
         description={`กำหนดบทบาทครูผู้สอน หัวหน้ากลุ่มสาระฯ ฝ่ายวิชาการ และผู้ดูแลระบบ ${shortSystemName}`}
@@ -549,8 +561,11 @@ export default function UserManagementPage() {
                     paginatedUsers.map((u, idx) => {
                       const isSelf = u.id === currentUserId || u.email === currentUserEmail
                       const isLastSuperAdmin = u.role === 'SUPER_ADMIN' && superAdminCount <= 1
+                      const isProtectedSuperAdmin = u.role === 'SUPER_ADMIN' && !isSuperAdmin
+                      const isSelfAdmin = isSelf && currentUserRole === 'ADMIN'
                       const isRowUpdating = updatingId === u.id
                       const globalIdx = (currentPage - 1) * pageSize + idx + 1
+                      const rowRoleOptions = u.role === 'SUPER_ADMIN' ? ROLE_OPTIONS : assignableRoleOptions
 
                       return (
                         <tr
@@ -570,6 +585,11 @@ export default function UserManagementPage() {
                                   คุณ
                                 </span>
                               )}
+                              {u.isPlaceholder && (
+                                <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[10px] font-semibold">
+                                  บัญชีชั่วคราว (ยังไม่เชื่อมอีเมลจริง)
+                                </span>
+                              )}
                               {u.advisorRooms && u.advisorRooms.length > 0 && (
                                 <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-sky-50 dark:bg-sky-950/60 text-sky-700 dark:text-sky-300 border border-sky-200 dark:border-sky-800 text-[10px] font-semibold">
                                   <UserCheck className="w-3 h-3" />
@@ -586,8 +606,9 @@ export default function UserManagementPage() {
                             <select
                               value={u.department || ''}
                               onChange={(e) => handleDeptChange(u.id, e.target.value)}
-                              disabled={isRowUpdating}
-                              className="w-full max-w-[240px] px-2.5 py-1.5 rounded-xl border border-border bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer disabled:opacity-50"
+                              disabled={isRowUpdating || isProtectedSuperAdmin}
+                              title={isProtectedSuperAdmin ? 'สงวนสิทธิ์เฉพาะผู้ดูแลระบบสูงสุด (SUPER_ADMIN)' : undefined}
+                              className="w-full max-w-[240px] px-2.5 py-1.5 rounded-xl border border-border bg-background text-foreground text-xs focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             >
                               <option value="">-- ยังไม่ได้ระบุ --</option>
                               {DEPARTMENTS.map((dept) => (
@@ -601,10 +622,17 @@ export default function UserManagementPage() {
                             <select
                               value={u.role}
                               onChange={(e) => handleRoleChange(u.id, e.target.value)}
-                              disabled={isRowUpdating}
-                              className="px-2.5 py-1.5 rounded-xl border border-border bg-background text-foreground text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer disabled:opacity-50"
+                              disabled={isRowUpdating || isProtectedSuperAdmin || isSelfAdmin || (isSelf && u.role === 'SUPER_ADMIN')}
+                              title={
+                                isProtectedSuperAdmin
+                                  ? 'สงวนสิทธิ์เฉพาะผู้ดูแลระบบสูงสุด (SUPER_ADMIN)'
+                                  : isSelfAdmin || (isSelf && u.role === 'SUPER_ADMIN')
+                                  ? 'ไม่สามารถลดสิทธิ์บทบาทของตนเองได้'
+                                  : undefined
+                              }
+                              className="px-2.5 py-1.5 rounded-xl border border-border bg-background text-foreground text-xs font-semibold focus:outline-none focus:ring-1 focus:ring-brand-500 cursor-pointer disabled:opacity-50 disabled:cursor-not-allowed"
                             >
-                              {ROLE_OPTIONS.map((opt) => (
+                              {rowRoleOptions.map((opt) => (
                                 <option key={opt.value} value={opt.value}>
                                   {opt.label}
                                 </option>
@@ -620,8 +648,9 @@ export default function UserManagementPage() {
                                   setResetTarget(u)
                                   setResetPasswordValue(generateRandomPassword())
                                 }}
-                                className="p-1.5 rounded-lg border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-                                title="รีเซ็ตรหัสผ่าน"
+                                disabled={isProtectedSuperAdmin}
+                                className="p-1.5 rounded-lg border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                title={isProtectedSuperAdmin ? 'สงวนสิทธิ์เฉพาะผู้ดูแลระบบสูงสุด (SUPER_ADMIN)' : 'รีเซ็ตรหัสผ่าน'}
                               >
                                 <KeyRound className="w-3.5 h-3.5" />
                               </button>
@@ -630,8 +659,9 @@ export default function UserManagementPage() {
                               <button
                                 type="button"
                                 onClick={() => openEditModal(u)}
-                                className="p-1.5 rounded-lg border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer"
-                                title="แก้ไขข้อมูลผู้ใช้"
+                                disabled={isProtectedSuperAdmin}
+                                className="p-1.5 rounded-lg border border-border bg-card hover:bg-muted text-muted-foreground hover:text-foreground transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
+                                title={isProtectedSuperAdmin ? 'สงวนสิทธิ์เฉพาะผู้ดูแลระบบสูงสุด (SUPER_ADMIN)' : 'แก้ไขข้อมูลผู้ใช้'}
                               >
                                 <Edit2 className="w-3.5 h-3.5" />
                               </button>
@@ -640,10 +670,12 @@ export default function UserManagementPage() {
                               <button
                                 type="button"
                                 onClick={() => setDeleteTarget(u)}
-                                disabled={isSelf || isLastSuperAdmin}
+                                disabled={isSelf || isLastSuperAdmin || isProtectedSuperAdmin}
                                 className="p-1.5 rounded-lg border border-border bg-card hover:bg-rose-50 dark:hover:bg-rose-950/30 text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400 transition-all cursor-pointer disabled:opacity-30 disabled:cursor-not-allowed"
                                 title={
-                                  isSelf
+                                  isProtectedSuperAdmin
+                                    ? 'สงวนสิทธิ์เฉพาะผู้ดูแลระบบสูงสุด (SUPER_ADMIN)'
+                                    : isSelf
                                     ? 'ไม่สามารถลบบัญชีของตนเองได้'
                                     : isLastSuperAdmin
                                     ? 'ไม่สามารถลบผู้ดูแลระบบสูงสุด (SUPER_ADMIN) คนสุดท้ายได้'
@@ -748,7 +780,7 @@ export default function UserManagementPage() {
                       onChange={(e) => setCreateForm({ ...createForm, role: e.target.value })}
                       className="w-full px-3 py-2.5 rounded-xl bg-background border border-border text-foreground text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-500/30 cursor-pointer"
                     >
-                      {ROLE_OPTIONS.map((opt) => (
+                      {assignableRoleOptions.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>
@@ -886,7 +918,7 @@ export default function UserManagementPage() {
                       onChange={(e) => setEditForm({ ...editForm, role: e.target.value })}
                       className="w-full px-3 py-2.5 rounded-xl bg-background border border-border text-foreground text-xs font-medium focus:outline-none focus:ring-2 focus:ring-brand-500/30 cursor-pointer"
                     >
-                      {ROLE_OPTIONS.map((opt) => (
+                      {assignableRoleOptions.map((opt) => (
                         <option key={opt.value} value={opt.value}>
                           {opt.label}
                         </option>
@@ -1131,7 +1163,7 @@ export default function UserManagementPage() {
                       {uploadFile ? uploadFile.name : 'คลิกเพื่อเลือกไฟล์ Excel (.xlsx) หรือ CSV'}
                     </div>
                     <div className="text-[10px] text-muted-foreground">
-                      รองรับไฟล์นามสกุล .xlsx, .xls, .csv (ขนาดไม่เกิน 10MB)
+                      รองรับไฟล์นามสกุล .xlsx, .xls, .csv (ขนาดไม่เกิน 5MB)
                     </div>
                   </label>
                 </div>
@@ -1153,12 +1185,28 @@ export default function UserManagementPage() {
               {/* Import Results / Errors Report */}
               {importResult && (
                 <div className="space-y-3 p-3.5 rounded-2xl border border-border bg-card">
-                  <div className="flex items-center justify-between text-xs font-semibold">
+                  <div className="flex items-center justify-between text-xs font-semibold flex-wrap gap-1">
                     <span className="text-foreground">ผลการประมวลผลไฟล์:</span>
                     <span className="text-emerald-600 dark:text-emerald-400">
-                      เพิ่มใหม่ {importResult.createdCount} คน / อัปเดต {importResult.updatedCount} คน (รวม {importResult.totalProcessed} แถว)
+                      เพิ่มใหม่ {importResult.createdCount} คน / อัปเดต {importResult.updatedCount} คน
+                      {importResult.mergedCount ? ` (เชื่อมบัญชีชั่วคราว ${importResult.mergedCount} คน)` : ''}
+                      {` (รวม ${importResult.totalProcessed} แถว)`}
                     </span>
                   </div>
+                  {importResult.warnings && importResult.warnings.length > 0 && (
+                    <div className="space-y-1.5">
+                      <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">
+                        การเชื่อมบัญชีชั่วคราวอัตโนมัติ ({importResult.warnings.length} รายการ):
+                      </div>
+                      <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                        {importResult.warnings.map((w, idx) => (
+                          <div key={idx} className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50/70 dark:bg-amber-950/40 px-2.5 py-1 rounded-lg">
+                            {w}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
                   {importResult.generatedCredentials && importResult.generatedCredentials.length > 0 && (
                     <div className="space-y-1.5">
                       <div className="text-xs font-semibold text-amber-700 dark:text-amber-300">

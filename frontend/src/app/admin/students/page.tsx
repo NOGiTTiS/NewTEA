@@ -73,6 +73,7 @@ export default function StudentsManagementPage() {
   const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
   const canAccessStudents = ['SUPER_ADMIN', 'ADMIN', 'ACADEMIC'].includes(userRole)
   const isSuperAdmin = userRole === 'SUPER_ADMIN'
+  const isAdminOrAbove = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
   const { shortSystemName } = useBrandingStore()
   const [students, setStudents] = React.useState<Student[]>([])
   const [rooms, setRooms] = React.useState<string[]>([])
@@ -102,6 +103,27 @@ export default function StudentsManagementPage() {
   const [importType, setImportType] = React.useState<'students' | 'advisors'>('students')
   const [uploadFile, setUploadFile] = React.useState<File | null>(null)
   const [isUploading, setIsUploading] = React.useState(false)
+  const [importResult, setImportResult] = React.useState<{
+    totalProcessed: number
+    createdCount: number
+    updatedCount?: number
+    skippedCount?: number
+    errors?: string[]
+    unmatchedAdvisors?: Array<{
+      rowNum: number
+      roomId: string
+      advisorOrder: number
+      rawInput: string
+      reason: string
+    }>
+    matchedNotes?: Array<{
+      rowNum: number
+      roomId: string
+      rawInput: string
+      matchedName: string
+      matchedEmail: string
+    }>
+  } | null>(null)
 
   // Add Student Modal State
   const [isAddStudentModalOpen, setIsAddStudentModalOpen] = React.useState(false)
@@ -503,17 +525,52 @@ export default function StudentsManagementPage() {
     }
 
     setIsUploading(true)
+    setImportResult(null)
     try {
       const endpoint = importType === 'students' ? '/api/students/import' : '/api/advisors/import'
-      const res = await uploadFileApi<{ message: string; result?: { sync?: { enrollmentsAdded?: number } } }>(endpoint, uploadFile)
+      const res = await uploadFileApi<{
+        message: string
+        result?: {
+          totalProcessed: number
+          createdCount: number
+          updatedCount?: number
+          skippedCount?: number
+          errors?: string[]
+          unmatchedAdvisors?: Array<{
+            rowNum: number
+            roomId: string
+            advisorOrder: number
+            rawInput: string
+            reason: string
+          }>
+          matchedNotes?: Array<{
+            rowNum: number
+            roomId: string
+            rawInput: string
+            matchedName: string
+            matchedEmail: string
+          }>
+          sync?: { enrollmentsAdded?: number }
+        }
+      }>(endpoint, uploadFile)
       const addedCourses = res.result?.sync?.enrollmentsAdded ?? 0
       toast.success(
         addedCourses > 0
           ? `${res.message || 'นำเข้าข้อมูลสำเร็จ!'} (จัดเรียง SGS และซิงค์เข้า ${addedCourses} รายวิชา)`
           : res.message || 'นำเข้าข้อมูลสำเร็จ!'
       )
-      setIsImportModalOpen(false)
-      setUploadFile(null)
+      const r = res.result
+      if (
+        r &&
+        ((r.errors && r.errors.length > 0) ||
+          (r.unmatchedAdvisors && r.unmatchedAdvisors.length > 0) ||
+          (r.matchedNotes && r.matchedNotes.length > 0))
+      ) {
+        setImportResult(r)
+      } else {
+        setIsImportModalOpen(false)
+        setUploadFile(null)
+      }
       loadStudents()
     } catch (err) {
       toast.error((err as Error).message || 'การนำเข้าไฟล์ล้มเหลว')
@@ -607,6 +664,8 @@ export default function StudentsManagementPage() {
             type="button"
             onClick={() => {
               setImportType('students')
+              setImportResult(null)
+              setUploadFile(null)
               setIsImportModalOpen(true)
             }}
             className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
@@ -1398,31 +1457,39 @@ export default function StudentsManagementPage() {
               </button>
             </div>
 
-            {/* Type Switcher */}
-            <div className="flex items-center gap-2 p-1 bg-muted rounded-xl">
-              <button
-                type="button"
-                onClick={() => setImportType('students')}
-                className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
-                  importType === 'students'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                บัญชีนักเรียน ({rooms.length || 48} ห้อง)
-              </button>
-              <button
-                type="button"
-                onClick={() => setImportType('advisors')}
-                className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
-                  importType === 'advisors'
-                    ? 'bg-card text-foreground shadow-xs'
-                    : 'text-muted-foreground hover:text-foreground'
-                }`}
-              >
-                ครูที่ปรึกษา (1-3 ท่าน/ห้อง)
-              </button>
-            </div>
+            {/* Type Switcher (advisors tab only for ADMIN/SUPER_ADMIN) */}
+            {isAdminOrAbove && (
+              <div className="flex items-center gap-2 p-1 bg-muted rounded-xl">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportType('students')
+                    setImportResult(null)
+                  }}
+                  className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+                    importType === 'students'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  บัญชีนักเรียน ({rooms.length || 48} ห้อง)
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setImportType('advisors')
+                    setImportResult(null)
+                  }}
+                  className={`flex-1 py-2 text-xs font-semibold rounded-lg transition-all ${
+                    importType === 'advisors'
+                      ? 'bg-card text-foreground shadow-xs'
+                      : 'text-muted-foreground hover:text-foreground'
+                  }`}
+                >
+                  ครูที่ปรึกษา (1-3 ท่าน/ห้อง)
+                </button>
+              </div>
+            )}
 
             {/* Template Download Section */}
             <div className="p-4 rounded-2xl bg-muted/40 border border-border space-y-2 text-xs">
@@ -1433,7 +1500,7 @@ export default function StudentsManagementPage() {
               <p className="text-[11px] text-muted-foreground leading-relaxed">
                 {importType === 'students'
                   ? 'ไฟล์แม่แบบประกอบด้วย: student_id, national_id, prefix, first_name, last_name, room, seat_no, language_group, elective_group, status'
-                  : 'ไฟล์แม่แบบตามโครงสร้างเดิมของเตรียมฯ เหนือ: ห้อง, ชื่อครูที่ปรึกษาคนที่ 1, ห้อง, ชื่อคนที่ 2, ห้อง, ชื่อคนที่ 3'}
+                  : 'รองรับทั้งอีเมลโรงเรียน (@tn.ac.th — แนะนำ) หรือชื่อ-นามสกุล (ตัดคำนำหน้าอัตโนมัติ และรองรับไฟล์ 6 คอลัมน์รูปแบบเดิม)'}
               </p>
               <div className="flex items-center gap-2 pt-1 flex-wrap">
                 <a
@@ -1486,13 +1553,56 @@ export default function StudentsManagementPage() {
               </div>
             </div>
 
+            {importResult && (
+              <div className="space-y-2 p-3 rounded-2xl border border-border bg-background text-[11px] max-h-48 overflow-y-auto">
+                <div className="font-semibold text-foreground flex items-center justify-between gap-2">
+                  <span>สรุปผลการนำเข้า ({importResult.totalProcessed} แถว):</span>
+                  <span className="text-emerald-600 dark:text-emerald-400">
+                    สำเร็จ {importResult.createdCount}
+                    {importResult.updatedCount ? ` / อัปเดต ${importResult.updatedCount}` : ''}
+                    {importResult.skippedCount ? ` / ข้าม ${importResult.skippedCount}` : ''}
+                  </span>
+                </div>
+                {importResult.unmatchedAdvisors && importResult.unmatchedAdvisors.length > 0 && (
+                  <div className="space-y-1">
+                    {importResult.unmatchedAdvisors.map((item, idx) => (
+                      <div key={idx} className="text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/40 px-2 py-1 rounded-lg">
+                        แถว {item.rowNum} (ม.{item.roomId} คนที่ {item.advisorOrder}): {item.rawInput} — {item.reason}
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {importResult.matchedNotes && importResult.matchedNotes.length > 0 && (
+                  <div className="space-y-1">
+                    {importResult.matchedNotes.map((n, idx) => (
+                      <div key={idx} className="text-amber-800 dark:text-amber-200 bg-amber-50/70 dark:bg-amber-950/40 px-2 py-1 rounded-lg">
+                        ม.{n.roomId}: &quot;{n.rawInput}&quot; → {n.matchedName} ({n.matchedEmail})
+                      </div>
+                    ))}
+                  </div>
+                )}
+                {importResult.errors && importResult.errors.length > 0 && (!importResult.unmatchedAdvisors || importResult.unmatchedAdvisors.length === 0) && (
+                  <div className="space-y-1">
+                    {importResult.errors.map((err, idx) => (
+                      <div key={idx} className="text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/40 px-2 py-1 rounded-lg">
+                        {err}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
               <button
                 type="button"
-                onClick={() => setIsImportModalOpen(false)}
+                onClick={() => {
+                  setIsImportModalOpen(false)
+                  setImportResult(null)
+                }}
                 className="px-4 py-2 rounded-xl border border-border hover:bg-muted text-xs font-medium transition-all"
               >
-                ยกเลิก
+                {importResult ? 'ปิด' : 'ยกเลิก'}
               </button>
               <button
                 type="button"

@@ -317,17 +317,22 @@ func ImportAdvisors(c *fiber.Ctx) error {
 	}
 	defer file.Close()
 
-	result, err := services.ParseAndImportAdvisors(file, fileHeader.Filename)
+	currentUser := middleware.GetCurrentUser(c)
+	result, err := services.ParseAndImportAdvisors(file, fileHeader.Filename, middleware.IsSuperAdmin(currentUser))
 	if err != nil {
 		return c.Status(400).JSON(fiber.Map{
 			"error": "ไม่สามารถนำเข้าข้อมูลครูที่ปรึกษาได้ กรุณาตรวจสอบรูปแบบไฟล์",
 		})
 	}
 
+	msg := fmt.Sprintf("นำเข้าข้อมูลครูที่ปรึกษาแล้ว: ดำเนินการ %d แถว, จับคู่สำเร็จ %d รายการ", result.TotalProcessed, result.CreatedCount)
+	if result.SkippedCount > 0 {
+		msg += fmt.Sprintf(", ไม่พบบัญชี %d รายการ", result.SkippedCount)
+	}
+
 	return c.JSON(fiber.Map{
-		"message": fmt.Sprintf("Advisors imported successfully: %d processed, %d mapped",
-			result.TotalProcessed, result.CreatedCount),
-		"result": result,
+		"message": msg,
+		"result":  result,
 	})
 }
 
@@ -385,12 +390,12 @@ func GetStudentTemplateXlsx(c *fiber.Ctx) error {
 	return f.Write(c.Response().BodyWriter())
 }
 
-// GetAdvisorTemplate returns CSV template for advisors (TUNorth format) with UTF-8 BOM
+// GetAdvisorTemplate returns CSV template for advisors (supports email or name; backward-compatible with legacy 6-col format)
 func GetAdvisorTemplate(c *fiber.Ctx) error {
 	// Prepend UTF-8 BOM so Microsoft Excel on Windows opens Thai text correctly
-	csvContent := "\xef\xbb\xbfห้อง,ชื่อครูที่ปรึกษาคนที่ 1,ห้อง,ชื่อครูที่ปรึกษาคนที่ 2,ห้อง,ชื่อครูที่ปรึกษาคนที่ 3\n" +
-		"4.1,ครูสมชาย ใจดี,4.1,ครูสมหญิง รักเรียน,4.1,\n" +
-		"4.2,ครูวิชัย มานะ,4.2,ครูนารี สุขใจ,4.2,\n"
+	csvContent := "\xef\xbb\xbfห้อง,อีเมลหรือชื่อครูที่ปรึกษาคนที่ 1,อีเมลหรือชื่อครูที่ปรึกษาคนที่ 2,อีเมลหรือชื่อครูที่ปรึกษาคนที่ 3\n" +
+		"4.1,somchai.j@tn.ac.th,somying.r@tn.ac.th,\n" +
+		"4.2,ครูวิชัย มานะ,ครูนารี สุขใจ,\n"
 
 	c.Set("Content-Type", "text/csv; charset=utf-8")
 	c.Set("Content-Disposition", "attachment; filename=advisors_template.csv")
@@ -405,25 +410,21 @@ func GetAdvisorTemplateXlsx(c *fiber.Ctx) error {
 	sheet := "Advisors"
 	f.SetSheetName("Sheet1", sheet)
 
-	headers := []string{"ห้อง", "ชื่อครูที่ปรึกษาคนที่ 1", "ห้อง", "ชื่อครูที่ปรึกษาคนที่ 2", "ห้อง", "ชื่อครูที่ปรึกษาคนที่ 3"}
+	headers := []string{"ห้อง", "อีเมลหรือชื่อครูที่ปรึกษาคนที่ 1", "อีเมลหรือชื่อครูที่ปรึกษาคนที่ 2", "อีเมลหรือชื่อครูที่ปรึกษาคนที่ 3"}
 	for i, h := range headers {
 		cell, _ := excelize.CoordinatesToCellName(i+1, 1)
 		f.SetCellValue(sheet, cell, h)
 	}
 
 	f.SetCellValue(sheet, "A2", "4.1")
-	f.SetCellValue(sheet, "B2", "ครูสมชาย ใจดี")
-	f.SetCellValue(sheet, "C2", "4.1")
-	f.SetCellValue(sheet, "D2", "ครูสมหญิง รักเรียน")
-	f.SetCellValue(sheet, "E2", "4.1")
-	f.SetCellValue(sheet, "F2", "")
+	f.SetCellValue(sheet, "B2", "somchai.j@tn.ac.th")
+	f.SetCellValue(sheet, "C2", "somying.r@tn.ac.th")
+	f.SetCellValue(sheet, "D2", "")
 
 	f.SetCellValue(sheet, "A3", "4.2")
 	f.SetCellValue(sheet, "B3", "ครูวิชัย มานะ")
-	f.SetCellValue(sheet, "C3", "4.2")
-	f.SetCellValue(sheet, "D3", "ครูนารี สุขใจ")
-	f.SetCellValue(sheet, "E3", "4.2")
-	f.SetCellValue(sheet, "F3", "")
+	f.SetCellValue(sheet, "C3", "ครูนารี สุขใจ")
+	f.SetCellValue(sheet, "D3", "")
 
 	c.Set("Content-Type", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
 	c.Set("Content-Disposition", "attachment; filename=advisors_template.xlsx")
@@ -1072,15 +1073,17 @@ func GetRoomAdvisors(c *fiber.Ctx) error {
 
 	// Group by room_id (strip email/role from non-Academic/Admin responses)
 	type AdvisorDTO struct {
-		ID     string `json:"id"`
-		Order  int    `json:"order"`
-		Name   string `json:"name"`
-		Email  string `json:"email,omitempty"`
-		UserID string `json:"userId"`
+		ID            string `json:"id"`
+		Order         int    `json:"order"`
+		Name          string `json:"name"`
+		Email         string `json:"email,omitempty"`
+		UserID        string `json:"userId"`
+		IsPlaceholder bool   `json:"isPlaceholder,omitempty"`
 	}
 	grouped := make(map[string][]AdvisorDTO)
 	for i := range advisors {
 		a := &advisors[i]
+		isPlaceholder := services.IsPlaceholderEmail(a.User.Email)
 		email := ""
 		if isAcademicOrAbove {
 			email = a.User.Email
@@ -1090,11 +1093,12 @@ func GetRoomAdvisors(c *fiber.Ctx) error {
 			a.User.PasswordHash = ""
 		}
 		grouped[a.RoomID] = append(grouped[a.RoomID], AdvisorDTO{
-			ID:     a.ID.String(),
-			Order:  a.AdvisorOrder,
-			Name:   a.User.Name,
-			Email:  email,
-			UserID: a.UserID,
+			ID:            a.ID.String(),
+			Order:         a.AdvisorOrder,
+			Name:          a.User.Name,
+			Email:         email,
+			UserID:        a.UserID,
+			IsPlaceholder: isPlaceholder,
 		})
 	}
 
@@ -1136,33 +1140,35 @@ func CreateOrAssignAdvisor(c *fiber.Ctx) error {
 	var isUpdated bool
 
 	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
-		// Find or create User (NEVER overwrite existing user's Name or Email)
+		// Resolve existing User strictly (never auto-create placeholder accounts)
 		var user models.User
-		if input.UserID != "" {
-			tx.Where("id = ?", input.UserID).First(&user)
-		}
-		if user.ID == "" && input.Email != "" {
-			tx.Where("email ILIKE ?", input.Email).First(&user)
-		}
-		if user.ID == "" && input.Name != "" {
-			tx.Where("name = ?", input.Name).First(&user)
-		}
-		if user.ID == "" {
-			email := input.Email
-			if email == "" {
-				email = fmt.Sprintf("teacher_%s@tn.ac.th", uuid.New().String()[:8])
+		if strings.TrimSpace(input.UserID) != "" {
+			if err := tx.Where("id = ?", strings.TrimSpace(input.UserID)).First(&user).Error; err != nil {
+				return fiber.NewError(fiber.StatusBadRequest, "ไม่พบบัญชีครูที่ระบุในระบบ กรุณาเพิ่มบัญชีผู้ใช้ในหน้า 'จัดการผู้ใช้และสิทธิ์' ก่อน")
 			}
-			user = models.User{
-				ID:    uuid.New().String(),
-				Name:  input.Name,
-				Email: email,
-				Role:  "TEACHER",
-			}
-			if err := tx.Create(&user).Error; err != nil {
+		} else {
+			var allUsers []models.User
+			if err := tx.Order("name asc").Find(&allUsers).Error; err != nil {
 				return err
 			}
-		} else if strings.EqualFold(user.Role, "SUPER_ADMIN") && !middleware.IsSuperAdmin(currentUser) {
+			matched, _, reason := services.MatchExistingTeacher(allUsers, input.Email, input.Name)
+			if matched == nil {
+				if reason == "" {
+					reason = "ไม่พบบัญชีครูในระบบ กรุณาเพิ่มบัญชีผู้ใช้ในหน้า 'จัดการผู้ใช้และสิทธิ์' ก่อนมอบหมายเป็นครูที่ปรึกษา"
+				}
+				return fiber.NewError(fiber.StatusBadRequest, reason)
+			}
+			user = *matched
+		}
+
+		if strings.EqualFold(user.Role, "SUPER_ADMIN") && !middleware.IsSuperAdmin(currentUser) {
 			return fiber.NewError(fiber.StatusForbidden, "ไม่สามารถจัดการบัญชี SUPER_ADMIN ผ่านระบบครูที่ปรึกษาได้")
+		}
+
+		// Prevent duplicate same user in the same room at a different advisor_order
+		var dupUserAdvisor models.RoomAdvisor
+		if err := tx.Where("room_id = ? AND user_id = ? AND advisor_order <> ?", input.RoomID, user.ID, input.AdvisorOrder).First(&dupUserAdvisor).Error; err == nil {
+			return fiber.NewError(fiber.StatusBadRequest, fmt.Sprintf("%s เป็นครูที่ปรึกษาห้อง ม.%s (คนที่ %d) อยู่แล้ว", user.Name, input.RoomID, dupUserAdvisor.AdvisorOrder))
 		}
 
 		// Check if this room already has an advisor with this order
@@ -1219,10 +1225,15 @@ func UpdateAdvisor(c *fiber.Ctx) error {
 		return c.Status(400).JSON(fiber.Map{"error": "Invalid request body"})
 	}
 
+	currentUser := middleware.GetCurrentUser(c)
 	var advisor models.RoomAdvisor
 	txErr := database.DB.Transaction(func(tx *gorm.DB) error {
-		if err := tx.Where("id = ?", advID).First(&advisor).Error; err != nil {
+		if err := tx.Preload("User").Where("id = ?", advID).First(&advisor).Error; err != nil {
 			return fiber.NewError(404, "ไม่พบข้อมูลครูที่ปรึกษา")
+		}
+
+		if strings.EqualFold(advisor.User.Role, "SUPER_ADMIN") && !middleware.IsSuperAdmin(currentUser) {
+			return fiber.NewError(fiber.StatusForbidden, "ไม่สามารถจัดการบัญชี SUPER_ADMIN ผ่านระบบครูที่ปรึกษาได้")
 		}
 
 		if strings.TrimSpace(input.RoomID) != "" {
@@ -1235,12 +1246,42 @@ func UpdateAdvisor(c *fiber.Ctx) error {
 		if input.AdvisorOrder >= 1 && input.AdvisorOrder <= 3 {
 			advisor.AdvisorOrder = input.AdvisorOrder
 		}
+
 		if strings.TrimSpace(input.UserID) != "" {
 			var targetUser models.User
 			if err := tx.Where("id = ?", strings.TrimSpace(input.UserID)).First(&targetUser).Error; err != nil {
 				return fiber.NewError(400, "ไม่พบข้อมูลผู้ใช้ที่ระบุ")
 			}
+			if strings.EqualFold(targetUser.Role, "SUPER_ADMIN") && !middleware.IsSuperAdmin(currentUser) {
+				return fiber.NewError(fiber.StatusForbidden, "ไม่สามารถจัดการบัญชี SUPER_ADMIN ผ่านระบบครูที่ปรึกษาได้")
+			}
 			advisor.UserID = targetUser.ID
+		} else if strings.TrimSpace(input.Email) != "" || strings.TrimSpace(input.Name) != "" {
+			var allUsers []models.User
+			if err := tx.Order("name asc").Find(&allUsers).Error; err != nil {
+				return err
+			}
+			matched, _, reason := services.MatchExistingTeacher(allUsers, input.Email, input.Name)
+			if matched == nil {
+				if reason == "" {
+					reason = "ไม่พบบัญชีครูในระบบ กรุณาเพิ่มบัญชีผู้ใช้ในหน้า 'จัดการผู้ใช้และสิทธิ์' ก่อน"
+				}
+				return fiber.NewError(400, reason)
+			}
+			if strings.EqualFold(matched.Role, "SUPER_ADMIN") && !middleware.IsSuperAdmin(currentUser) {
+				return fiber.NewError(fiber.StatusForbidden, "ไม่สามารถจัดการบัญชี SUPER_ADMIN ผ่านระบบครูที่ปรึกษาได้")
+			}
+			advisor.UserID = matched.ID
+		}
+
+		// Prevent (room_id, advisor_order) and (room_id, user_id) collisions cleanly
+		var orderConflict models.RoomAdvisor
+		if err := tx.Where("room_id = ? AND advisor_order = ? AND id <> ?", advisor.RoomID, advisor.AdvisorOrder, advisor.ID).First(&orderConflict).Error; err == nil {
+			return fiber.NewError(400, fmt.Sprintf("ห้อง ม.%s มีครูที่ปรึกษาคนที่ %d อยู่แล้ว", advisor.RoomID, advisor.AdvisorOrder))
+		}
+		var userConflict models.RoomAdvisor
+		if err := tx.Where("room_id = ? AND user_id = ? AND id <> ?", advisor.RoomID, advisor.UserID, advisor.ID).First(&userConflict).Error; err == nil {
+			return fiber.NewError(400, fmt.Sprintf("ครูท่านนี้เป็นที่ปรึกษาห้อง ม.%s (คนที่ %d) อยู่แล้ว", advisor.RoomID, userConflict.AdvisorOrder))
 		}
 
 		if err := tx.Save(&advisor).Error; err != nil {

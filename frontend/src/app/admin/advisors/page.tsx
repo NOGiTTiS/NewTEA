@@ -1,6 +1,7 @@
 'use client'
 
 import * as React from 'react'
+import Link from 'next/link'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { RoleGuard } from '@/components/role-guard'
 import { useSession } from '@/lib/auth-client'
@@ -17,7 +18,9 @@ import {
   Trash2,
   X,
   FileSpreadsheet,
-  FileText
+  FileText,
+  AlertCircle,
+  AlertTriangle
 } from 'lucide-react'
 import { toast } from 'sonner'
 
@@ -27,6 +30,7 @@ interface AdvisorItem {
   name: string
   email: string
   userId: string
+  isPlaceholder?: boolean
 }
 
 interface RoomItem {
@@ -39,6 +43,30 @@ interface TeacherItem {
   id: string
   name: string
   email: string
+  role?: string
+}
+
+interface AdvisorImportResult {
+  totalProcessed: number
+  createdCount: number
+  skippedCount?: number
+  errors: string[]
+  warnings?: string[]
+  unmatchedAdvisors?: Array<{
+    rowNum: number
+    roomId: string
+    advisorOrder: number
+    rawInput: string
+    reason: string
+  }>
+  matchedNotes?: Array<{
+    rowNum: number
+    roomId: string
+    rawInput: string
+    matchedName: string
+    matchedEmail: string
+    method: string
+  }>
 }
 
 export default function AdvisorsManagementPage() {
@@ -57,6 +85,7 @@ export default function AdvisorsManagementPage() {
   const [isAddModalOpen, setIsAddModalOpen] = React.useState(false)
   const [assignRoomId, setAssignRoomId] = React.useState('4.1')
   const [assignOrder, setAssignOrder] = React.useState<number>(1)
+  const [assignUserId, setAssignUserId] = React.useState('')
   const [assignName, setAssignName] = React.useState('')
   const [assignEmail, setAssignEmail] = React.useState('')
   const [isSubmittingAssign, setIsSubmittingAssign] = React.useState(false)
@@ -66,6 +95,7 @@ export default function AdvisorsManagementPage() {
   const [editingAdvisorId, setEditingAdvisorId] = React.useState<string>('')
   const [editRoomId, setEditRoomId] = React.useState('')
   const [editOrder, setEditOrder] = React.useState<number>(1)
+  const [editUserId, setEditUserId] = React.useState('')
   const [editName, setEditName] = React.useState('')
   const [editEmail, setEditEmail] = React.useState('')
   const [isSubmittingEdit, setIsSubmittingEdit] = React.useState(false)
@@ -79,10 +109,16 @@ export default function AdvisorsManagementPage() {
   const [isImportModalOpen, setIsImportModalOpen] = React.useState(false)
   const [uploadFile, setUploadFile] = React.useState<File | null>(null)
   const [isUploading, setIsUploading] = React.useState(false)
+  const [importResult, setImportResult] = React.useState<AdvisorImportResult | null>(null)
 
   const { data: session } = useSession()
   const userRole = ((session?.user as { role?: string })?.role || '').toUpperCase()
-  const canManageAdvisors = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
+  const isSuperAdmin = userRole === 'SUPER_ADMIN'
+  const canManageAdvisors = isSuperAdmin || userRole === 'ADMIN'
+  const selectableTeachers = React.useMemo(
+    () => teachers.filter((t) => isSuperAdmin || (t.role || '').toUpperCase() !== 'SUPER_ADMIN'),
+    [teachers, isSuperAdmin]
+  )
 
   // Load advisors data
   const loadData = React.useCallback(async () => {
@@ -152,6 +188,7 @@ export default function AdvisorsManagementPage() {
   const handleOpenAddModal = (roomId?: string, order?: number) => {
     setAssignRoomId(roomId || '4.1')
     setAssignOrder(order || 1)
+    setAssignUserId('')
     setAssignName('')
     setAssignEmail('')
     setIsAddModalOpen(true)
@@ -160,8 +197,8 @@ export default function AdvisorsManagementPage() {
   // Handle Add/Assign Submit
   const handleAssignSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!assignRoomId || !assignName.trim()) {
-      toast.error('กรุณาระบุห้องเรียนและชื่อครูที่ปรึกษา')
+    if (!assignRoomId || (!assignUserId && !assignName.trim() && !assignEmail.trim())) {
+      toast.error('กรุณาระบุห้องเรียนและเลือกหรือกรอกชื่อ/อีเมลครูที่ปรึกษา')
       return
     }
 
@@ -172,6 +209,7 @@ export default function AdvisorsManagementPage() {
         body: JSON.stringify({
           roomId: assignRoomId,
           advisorOrder: Number(assignOrder),
+          userId: assignUserId,
           name: assignName.trim(),
           email: assignEmail.trim()
         })
@@ -191,6 +229,7 @@ export default function AdvisorsManagementPage() {
     setEditingAdvisorId(adv.id)
     setEditRoomId(roomId)
     setEditOrder(adv.order)
+    setEditUserId(adv.userId || '')
     setEditName(adv.name)
     setEditEmail(adv.email || '')
     setIsEditModalOpen(true)
@@ -199,7 +238,7 @@ export default function AdvisorsManagementPage() {
   // Handle Edit Submit
   const handleEditSubmit = async (e: React.FormEvent) => {
     e.preventDefault()
-    if (!editingAdvisorId || !editName.trim()) {
+    if (!editingAdvisorId || (!editUserId && !editName.trim() && !editEmail.trim())) {
       return
     }
 
@@ -210,6 +249,7 @@ export default function AdvisorsManagementPage() {
         body: JSON.stringify({
           roomId: editRoomId,
           advisorOrder: Number(editOrder),
+          userId: editUserId,
           name: editName.trim(),
           email: editEmail.trim()
         })
@@ -250,11 +290,23 @@ export default function AdvisorsManagementPage() {
     }
 
     setIsUploading(true)
+    setImportResult(null)
     try {
-      const res = await uploadFileApi<{ message: string }>('/api/advisors/import', uploadFile)
+      const res = await uploadFileApi<{ message: string; result?: AdvisorImportResult }>('/api/advisors/import', uploadFile)
       toast.success(res.message || 'นำเข้าข้อมูลครูที่ปรึกษาสำเร็จ')
-      setIsImportModalOpen(false)
-      setUploadFile(null)
+      const r = res.result
+      if (
+        r &&
+        ((r.errors && r.errors.length > 0) ||
+          (r.unmatchedAdvisors && r.unmatchedAdvisors.length > 0) ||
+          (r.matchedNotes && r.matchedNotes.length > 0) ||
+          (r.warnings && r.warnings.length > 0))
+      ) {
+        setImportResult(r)
+      } else {
+        setIsImportModalOpen(false)
+        setUploadFile(null)
+      }
       loadData()
     } catch (err) {
       toast.error((err as Error).message || 'การนำเข้าไฟล์ล้มเหลว')
@@ -287,7 +339,11 @@ export default function AdvisorsManagementPage() {
             </button>
             <button
               type="button"
-              onClick={() => setIsImportModalOpen(true)}
+              onClick={() => {
+                setImportResult(null)
+                setUploadFile(null)
+                setIsImportModalOpen(true)
+              }}
               className="flex items-center gap-1 px-2.5 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
             >
               <Upload className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-500" />
@@ -401,13 +457,18 @@ export default function AdvisorsManagementPage() {
                   {adv1 ? (
                     <div className="p-2.5 rounded-xl bg-muted/40 border border-border/80 flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10px] font-bold text-brand-600 dark:text-brand-400">
                             คนที่ 1:
                           </span>
                           <span className="font-medium text-foreground truncate">
                             {adv1.name}
                           </span>
+                          {adv1.isPlaceholder && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[9px] font-semibold">
+                              ยังไม่เชื่อมอีเมลจริง
+                            </span>
+                          )}
                         </div>
                         {adv1.email && (
                           <div className="text-[10px] text-muted-foreground truncate pl-7">
@@ -452,13 +513,18 @@ export default function AdvisorsManagementPage() {
                   {adv2 ? (
                     <div className="p-2.5 rounded-xl bg-muted/40 border border-border/80 flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10px] font-bold text-brand-600 dark:text-brand-400">
                             คนที่ 2:
                           </span>
                           <span className="font-medium text-foreground truncate">
                             {adv2.name}
                           </span>
+                          {adv2.isPlaceholder && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[9px] font-semibold">
+                              ยังไม่เชื่อมอีเมลจริง
+                            </span>
+                          )}
                         </div>
                         {adv2.email && (
                           <div className="text-[10px] text-muted-foreground truncate pl-7">
@@ -503,13 +569,18 @@ export default function AdvisorsManagementPage() {
                   {adv3 ? (
                     <div className="p-2.5 rounded-xl bg-muted/40 border border-border/80 flex items-center justify-between gap-2">
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
+                        <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="text-[10px] font-bold text-brand-600 dark:text-brand-400">
                             คนที่ 3:
                           </span>
                           <span className="font-medium text-foreground truncate">
                             {adv3.name}
                           </span>
+                          {adv3.isPlaceholder && (
+                            <span className="px-1.5 py-0.2 rounded bg-amber-50 dark:bg-amber-950/60 text-amber-700 dark:text-amber-300 border border-amber-200 dark:border-amber-800 text-[9px] font-semibold">
+                              ยังไม่เชื่อมอีเมลจริง
+                            </span>
+                          )}
                         </div>
                         {adv3.email && (
                           <div className="text-[10px] text-muted-foreground truncate pl-7">
@@ -636,9 +707,12 @@ export default function AdvisorsManagementPage() {
                   onChange={(e) => {
                     const name = e.target.value
                     setAssignName(name)
-                    const matched = teachers.find((t) => t.name === name)
-                    if (matched && matched.email) {
-                      setAssignEmail(matched.email)
+                    const matched = selectableTeachers.find((t) => t.name === name || t.email.toLowerCase() === name.toLowerCase().trim())
+                    if (matched) {
+                      setAssignUserId(matched.id)
+                      setAssignEmail(matched.email || '')
+                    } else {
+                      setAssignUserId('')
                     }
                   }}
                   list="teacher-suggestions"
@@ -646,14 +720,17 @@ export default function AdvisorsManagementPage() {
                   required
                 />
                 <datalist id="teacher-suggestions">
-                  {teachers.map((t) => (
+                  {selectableTeachers.map((t) => (
                     <option key={t.id} value={t.name}>
                       {t.email}
                     </option>
                   ))}
                 </datalist>
                 <p className="text-[10px] text-muted-foreground mt-1">
-                  พิมพ์ชื่อครู หรือเลือกจากรายชื่อครูที่มีในระบบ (ระบบจะดึงอีเมลอัตโนมัติ)
+                  เลือกจากรายชื่อครูที่มีในระบบ (ดึงอีเมลอัตโนมัติ) หากยังไม่มีบัญชีกรุณาเพิ่มที่{' '}
+                  <Link href="/admin/users" className="text-brand-600 dark:text-brand-400 hover:underline font-medium">
+                    จัดการผู้ใช้และสิทธิ์
+                  </Link>
                 </p>
               </div>
 
@@ -749,9 +826,12 @@ export default function AdvisorsManagementPage() {
                   onChange={(e) => {
                     const name = e.target.value
                     setEditName(name)
-                    const matched = teachers.find((t) => t.name === name)
-                    if (matched && matched.email) {
-                      setEditEmail(matched.email)
+                    const matched = selectableTeachers.find((t) => t.name === name || t.email.toLowerCase() === name.toLowerCase().trim())
+                    if (matched) {
+                      setEditUserId(matched.id)
+                      setEditEmail(matched.email || '')
+                    } else {
+                      setEditUserId('')
                     }
                   }}
                   list="teacher-suggestions-edit"
@@ -759,14 +839,17 @@ export default function AdvisorsManagementPage() {
                   required
                 />
                 <datalist id="teacher-suggestions-edit">
-                  {teachers.map((t) => (
+                  {selectableTeachers.map((t) => (
                     <option key={t.id} value={t.name}>
                       {t.email}
                     </option>
                   ))}
                 </datalist>
                 <p className="text-[10px] text-muted-foreground mt-1">
-                  พิมพ์ชื่อครู หรือเลือกจากรายชื่อครูที่มีในระบบ (ระบบจะดึงอีเมลอัตโนมัติ)
+                  เลือกจากรายชื่อครูที่มีในระบบ (ดึงอีเมลอัตโนมัติ) หากยังไม่มีบัญชีกรุณาเพิ่มที่{' '}
+                  <Link href="/admin/users" className="text-brand-600 dark:text-brand-400 hover:underline font-medium">
+                    จัดการผู้ใช้และสิทธิ์
+                  </Link>
                 </p>
               </div>
 
@@ -847,7 +930,7 @@ export default function AdvisorsManagementPage() {
       {/* Import Modal */}
       {isImportModalOpen && (
         <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-lg w-full shadow-2xl space-y-5">
+          <div className="bg-card border border-border rounded-3xl p-6 max-w-xl w-full shadow-2xl space-y-5 max-h-[90vh] overflow-y-auto">
             <div className="flex items-center justify-between pb-3 border-b border-border">
               <h3 className="font-bold text-base text-foreground flex items-center gap-2">
                 <FileSpreadsheet className="w-5 h-5 text-brand-500 shrink-0" />
@@ -855,7 +938,10 @@ export default function AdvisorsManagementPage() {
               </h3>
               <button
                 type="button"
-                onClick={() => setIsImportModalOpen(false)}
+                onClick={() => {
+                  setIsImportModalOpen(false)
+                  setImportResult(null)
+                }}
                 className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
               >
                 <X className="w-5 h-5 shrink-0" />
@@ -869,7 +955,7 @@ export default function AdvisorsManagementPage() {
                 ดาวน์โหลดไฟล์ตัวอย่าง (Template)
               </div>
               <p className="text-[11px] text-muted-foreground leading-relaxed">
-                ไฟล์แม่แบบตามโครงสร้างเดิมของเตรียมฯ เหนือ: ห้อง, ชื่อครูที่ปรึกษาคนที่ 1, ห้อง, ชื่อคนที่ 2, ห้อง, ชื่อคนที่ 3
+                รองรับทั้งการระบุ <strong>อีเมลโรงเรียน (@tn.ac.th — แนะนำ)</strong> หรือ <strong>ชื่อ-นามสกุล</strong> (ระบบตัดคำนำหน้า ครู/นาย/นาง/นางสาว อัตโนมัติ และรองรับไฟล์ 6 คอลัมน์รูปแบบเดิม)
               </p>
               <div className="flex items-center gap-2 pt-1 flex-wrap">
                 <a
@@ -899,7 +985,10 @@ export default function AdvisorsManagementPage() {
                   type="file"
                   id="importAdvisorFileInput"
                   accept=".xlsx, .xls, .csv"
-                  onChange={(e) => setUploadFile(e.target.files?.[0] || null)}
+                  onChange={(e) => {
+                    setUploadFile(e.target.files?.[0] || null)
+                    setImportResult(null)
+                  }}
                   className="hidden"
                 />
                 <label htmlFor="importAdvisorFileInput" className="cursor-pointer space-y-2 block">
@@ -908,19 +997,105 @@ export default function AdvisorsManagementPage() {
                     {uploadFile ? uploadFile.name : 'คลิกเพื่อเลือกไฟล์ Excel (.xlsx) หรือ CSV'}
                   </div>
                   <div className="text-[10px] text-muted-foreground">
-                    รองรับไฟล์นามสกุล .xlsx, .xls, .csv
+                    รองรับไฟล์นามสกุล .xlsx, .csv (ขนาดไม่เกิน 5MB)
                   </div>
                 </label>
               </div>
             </div>
 
+            {importResult && (
+              <div className="space-y-3 p-3.5 rounded-2xl border border-border bg-background text-xs">
+                <div className="flex items-center justify-between font-semibold flex-wrap gap-1">
+                  <span>ผลการนำเข้าครูที่ปรึกษา ({importResult.totalProcessed} แถว):</span>
+                  <div className="flex items-center gap-2">
+                    <span className="text-emerald-600 dark:text-emerald-400">
+                      จับคู่สำเร็จ {importResult.createdCount} รายการ
+                    </span>
+                    {(importResult.skippedCount ?? 0) > 0 && (
+                      <span className="text-rose-600 dark:text-rose-400">
+                        ไม่พบบัญชี {importResult.skippedCount} รายการ
+                      </span>
+                    )}
+                  </div>
+                </div>
+
+                {importResult.unmatchedAdvisors && importResult.unmatchedAdvisors.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="font-semibold text-rose-600 dark:text-rose-400 flex items-center gap-1">
+                        <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+                        รายชื่อที่ไม่พบบัญชีผู้ใช้ในระบบ ({importResult.unmatchedAdvisors.length} รายการ):
+                      </span>
+                      <Link
+                        href="/admin/users"
+                        className="text-[11px] font-semibold text-brand-600 dark:text-brand-400 hover:underline shrink-0"
+                      >
+                        ไปหน้าจัดการผู้ใช้ →
+                      </Link>
+                    </div>
+                    <div className="max-h-36 overflow-y-auto space-y-1 pr-1">
+                      {importResult.unmatchedAdvisors.map((item, idx) => (
+                        <div
+                          key={idx}
+                          className="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/40 px-2.5 py-1.5 rounded-lg"
+                        >
+                          <span className="font-semibold">
+                            แถว {item.rowNum} (ม.{item.roomId} คนที่ {item.advisorOrder}):
+                          </span>{' '}
+                          <span className="font-mono">{item.rawInput}</span> — {item.reason}
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {importResult.matchedNotes && importResult.matchedNotes.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="font-semibold text-amber-700 dark:text-amber-300 flex items-center gap-1">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      จับคู่โดยตัดคำนำหน้าอัตโนมัติ ({importResult.matchedNotes.length} รายการ — โปรดตรวจสอบ):
+                    </div>
+                    <div className="max-h-28 overflow-y-auto space-y-1 pr-1">
+                      {importResult.matchedNotes.map((n, idx) => (
+                        <div
+                          key={idx}
+                          className="text-[11px] text-amber-800 dark:text-amber-200 bg-amber-50/70 dark:bg-amber-950/40 px-2.5 py-1 rounded-lg"
+                        >
+                          ม.{n.roomId}: &quot;{n.rawInput}&quot; → <strong>{n.matchedName}</strong> ({n.matchedEmail})
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                )}
+
+                {importResult.errors &&
+                  importResult.errors.length > 0 &&
+                  (!importResult.unmatchedAdvisors || importResult.errors.length > importResult.unmatchedAdvisors.length) && (
+                    <div className="space-y-1">
+                      <div className="font-semibold text-rose-600 dark:text-rose-400">ข้อผิดพลาดอื่นๆ:</div>
+                      <div className="max-h-24 overflow-y-auto space-y-1 pr-1">
+                        {importResult.errors.map((err, idx) => (
+                          <div key={idx} className="text-[11px] text-rose-700 dark:text-rose-300 bg-rose-50/70 dark:bg-rose-950/40 px-2.5 py-1 rounded-lg">
+                            {err}
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+              </div>
+            )}
+
             <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
               <button
                 type="button"
-                onClick={() => setIsImportModalOpen(false)}
+                onClick={() => {
+                  setIsImportModalOpen(false)
+                  setImportResult(null)
+                  setUploadFile(null)
+                }}
                 className="px-4 py-2 rounded-xl border border-border hover:bg-muted text-xs font-medium transition-all"
               >
-                ยกเลิก
+                {importResult ? 'ปิด' : 'ยกเลิก'}
               </button>
               <button
                 type="button"

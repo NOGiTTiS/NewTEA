@@ -30,7 +30,6 @@ export default function Home() {
   const { systemName, shortSystemName } = useBrandingStore()
   const user = session?.user as { role?: string; name?: string; email?: string } | undefined
   const userRole = (user?.role || '').toUpperCase()
-  const isSuperAdmin = userRole === 'SUPER_ADMIN'
   const isAdminOrAbove = userRole === 'SUPER_ADMIN' || userRole === 'ADMIN'
   const isAcademic = userRole === 'ACADEMIC'
 
@@ -215,7 +214,7 @@ export default function Home() {
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5">
-              {isSuperAdmin && (
+              {isAdminOrAbove && (
                 <Link
                   href="/admin/users"
                   className="bg-card border border-border hover:border-brand-500/60 p-4 rounded-2xl shadow-xs transition-all hover:shadow-md space-y-2.5 flex flex-col justify-between"

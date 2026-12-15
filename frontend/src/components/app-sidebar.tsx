@@ -142,15 +142,12 @@ export function AppSidebar() {
 
     // 3. SuperAdmin / Admin Groups
     if (isAdminOrAbove) {
-      const adminItems: NavItem[] = []
-      if (isSuperAdmin) {
-        adminItems.push({
+      const adminItems: NavItem[] = [
+        {
           title: 'จัดการผู้ใช้และสิทธิ์ (RBAC)',
           href: '/admin/users',
           icon: Users
-        })
-      }
-      adminItems.push(
+        },
         {
           title: 'บัญชีนักเรียน',
           href: '/admin/students',
@@ -181,7 +178,7 @@ export function AppSidebar() {
           href: '/admin/testing',
           icon: FlaskConical
         }
-      )
+      ]
 
       const adminGroup: NavGroup = {
         groupTitle: isSuperAdmin ? 'ผู้ดูแลระบบสูงสุด (Super Admin)' : 'การจัดการข้อมูลหลัก (Admin)',
