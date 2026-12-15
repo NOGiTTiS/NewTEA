@@ -136,7 +136,7 @@ D:\TUNorth\apps\NewTEA\
 │       │   ├── page.tsx             # หน้าหลัก Dashboard ภาพรวมระบบ
 │       │   ├── icon.svg             # ระบบไอคอนหลัก NewTEA
 │       │   ├── login\page.tsx       # หน้าเข้าสู่ระบบ (Google SSO @tn.ac.th + Email/Password)
-│       │   ├── courses\             # หน้ารายวิชา (/courses) และสมุดเกรด (/courses/[id], /courses/[id]/pp5)
+│       │   ├── courses\             # หน้ารายวิชา (/courses), สมุดเกรด (/courses/[id]), ปพ.5 (/courses/[id]/pp5), บันทึกข้อความ 0 ร มส. (/courses/[id]/memo)
 │       │   ├── advisor\page.tsx     # แดชบอร์ดเฉพาะสำหรับครูที่ปรึกษาประจำห้อง
 │       │   ├── dept-head\page.tsx   # แดชบอร์ดหัวหน้ากลุ่มสาระการเรียนรู้ ตรวจรับรอง/ส่งกลับ
 │       │   ├── academic\page.tsx    # แดชบอร์ดภาพรวมฝ่ายวิชาการ (TEA68 Grid)

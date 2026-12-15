@@ -98,6 +98,10 @@
   }
 }
 
+.font-thai-official {
+  font-family: 'TH Sarabun New', 'TH SarabunIT๙', 'TH SarabunPSK', var(--font-sarabun), var(--font-prompt), sans-serif;
+}
+
 @media print {
   @page {
     size: A4 portrait;
@@ -145,5 +149,15 @@
     margin: 0 !important;
     border: none !important;
     box-shadow: none !important;
+  }
+  .font-thai-official {
+    font-family: 'TH Sarabun New', 'TH SarabunIT๙', 'TH SarabunPSK', var(--font-sarabun), var(--font-prompt), sans-serif !important;
+  }
+  .memo-table thead {
+    display: table-header-group;
+  }
+  .memo-table tr {
+    break-inside: avoid;
+    page-break-inside: avoid;
   }
 }

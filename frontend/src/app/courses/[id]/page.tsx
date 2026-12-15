@@ -10,6 +10,7 @@ import { copyTextToClipboard } from '@/lib/clipboard'
 import { AUTOSGS_NEWTEA_MESSAGE_TYPE, AUTOSGS_WEB_URL } from '@/lib/constants'
 import { sortRooms } from '@/lib/utils'
 import { isActiveEnrollmentForReport, getInactiveStatusLabel } from '@/lib/academic-utils'
+import { getEffectiveFinalGrade, isFailingMemoGrade } from '@/lib/memo-utils'
 import {
   calculateAttendancePercentage,
   calculateStandardGrade,
@@ -56,7 +57,8 @@ import {
   Info,
   Printer,
   RefreshCw,
-  ExternalLink
+  ExternalLink,
+  FileWarning
 } from 'lucide-react'
 import { toast } from 'sonner'
 import { useSession } from '@/lib/auth-client'
@@ -140,6 +142,17 @@ export default function CourseGradebookPage() {
   React.useEffect(() => {
     studentsRef.current = students
   }, [students])
+
+  const failingMemoCount = React.useMemo(() => {
+    const isActiveTerm = course?.term?.isActive ?? true
+    let count = 0
+    for (const s of students) {
+      if (!isActiveEnrollmentForReport(s, isActiveTerm)) continue
+      const grade = getEffectiveFinalGrade(s, scoreColumns)
+      if (isFailingMemoGrade(grade)) count++
+    }
+    return count
+  }, [students, scoreColumns, course?.term?.isActive])
   const isMountedRef = React.useRef(true)
   const [isLoading, setIsLoading] = React.useState(true)
   const [isSyncingStudents, setIsSyncingStudents] = React.useState(false)
@@ -2765,6 +2778,23 @@ export default function CourseGradebookPage() {
           >
             <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
             <span className="hidden md:inline">พิมพ์ ปพ.5</span>
+          </Link>
+
+          {/* Print 0 / ร / มส. Official Memo Button */}
+          <Link
+            href={`/courses/${courseId}/memo`}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
+            title="พิมพ์บันทึกข้อความชี้แจงเหตุผลนักเรียนติด 0 ร มส."
+          >
+            <FileWarning className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+            <span className="hidden lg:inline">บันทึก 0 ร มส.</span>
+            {failingMemoCount > 0 && (
+              <span className="px-1.5 py-0.2 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold">
+                {failingMemoCount}
+              </span>
+            )}
           </Link>
 
           {/* Manage Columns Button */}

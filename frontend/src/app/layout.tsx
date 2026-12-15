@@ -1,5 +1,5 @@
 import type { Metadata } from 'next'
-import { Prompt, Inter } from 'next/font/google'
+import { Prompt, Inter, Sarabun } from 'next/font/google'
 import './globals.css'
 import { ThemeProvider } from '@/components/theme-provider'
 import { DynamicBranding } from '@/components/dynamic-branding'
@@ -22,6 +22,13 @@ const prompt = Prompt({
 const inter = Inter({
   subsets: ['latin'],
   variable: '--font-inter',
+  display: 'swap',
+})
+
+const sarabun = Sarabun({
+  weight: ['400', '500', '600', '700'],
+  subsets: ['latin', 'thai'],
+  variable: '--font-sarabun',
   display: 'swap',
 })
 
@@ -75,7 +82,7 @@ export default async function RootLayout({
     <html
       lang="th"
       suppressHydrationWarning
-      className={`${prompt.variable} ${inter.variable}`}
+      className={`${prompt.variable} ${inter.variable} ${sarabun.variable}`}
     >
       <body className="antialiased min-h-screen bg-background text-foreground transition-colors">
         <ThemeProvider
