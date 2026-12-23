@@ -33,13 +33,13 @@ export function DashboardShell({
       <AppSidebar />
       <div className="flex-1 min-w-0 flex flex-col min-h-screen transition-all duration-300 ease-in-out">
         {title && (
-          <header className="sticky top-0 z-20 bg-card/85 backdrop-blur-md border-b border-border transition-colors">
+          <header className="lg:sticky lg:top-0 z-20 bg-card/85 backdrop-blur-md border-b border-border transition-colors">
             <div
               className={`${
                 fullWidth ? 'w-full' : 'max-w-7xl mx-auto'
-              } px-3 sm:px-6 lg:px-8 min-h-14 sm:min-h-16 py-2.5 sm:py-0 sm:h-16 flex items-center justify-between gap-2.5 sm:gap-3`}
+              } px-3 sm:px-6 lg:px-8 min-h-14 sm:min-h-16 py-2.5 sm:py-3 flex flex-wrap sm:flex-nowrap items-center justify-between gap-x-3 gap-y-2`}
             >
-              <div className="min-w-0 flex-1 flex items-center gap-2 sm:gap-2.5">
+              <div className="min-w-0 flex-1 basis-52 flex items-center gap-2 sm:gap-2.5">
                 {/* Desktop Toggle Button in Header */}
                 <button
                   type="button"
@@ -56,24 +56,37 @@ export function DashboardShell({
                 </button>
 
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 sm:gap-2 flex-wrap">
-                    <h1 className="font-bold text-sm sm:text-base lg:text-lg tracking-tight truncate sm:whitespace-normal">
+                  <div className="flex items-center gap-1.5 sm:gap-2 min-w-0">
+                    <h1
+                      title={title}
+                      className="font-bold text-sm sm:text-base lg:text-lg tracking-tight leading-snug line-clamp-2 sm:line-clamp-1 sm:truncate min-w-0"
+                    >
                       {title}
                     </h1>
                     {badge && (
-                      <span className="text-[10px] font-semibold bg-brand-100 dark:bg-brand-950 text-brand-700 dark:text-brand-300 px-2 py-0.5 rounded-full border border-brand-200 dark:border-brand-800 shrink-0">
+                      <span
+                        title={badge}
+                        className="text-[10px] font-semibold bg-brand-100 dark:bg-brand-950 text-brand-700 dark:text-brand-300 px-2 py-0.5 rounded-full border border-brand-200 dark:border-brand-800 shrink-0 max-w-[140px] truncate"
+                      >
                         {badge}
                       </span>
                     )}
                   </div>
                   {description && (
-                    <p className="text-[11px] sm:text-xs text-muted-foreground hidden sm:block truncate mt-0.5">
+                    <p
+                      title={description}
+                      className="text-[11px] sm:text-xs text-muted-foreground leading-snug line-clamp-2 sm:line-clamp-1 sm:truncate mt-0.5"
+                    >
                       {description}
                     </p>
                   )}
                 </div>
               </div>
-              {actions && <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">{actions}</div>}
+              {actions && (
+                <div className="flex items-center justify-end gap-1.5 sm:gap-2 flex-wrap shrink-0 max-w-full ml-auto">
+                  {actions}
+                </div>
+              )}
             </div>
           </header>
         )}

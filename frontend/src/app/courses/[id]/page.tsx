@@ -58,8 +58,10 @@ import {
   Printer,
   RefreshCw,
   ExternalLink,
-  FileWarning
+  FileWarning,
+  MoreVertical
 } from 'lucide-react'
+import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { toast } from 'sonner'
 import { useSession } from '@/lib/auth-client'
 import { formatMsg, getDepartmentLabel, useT } from '@/lib/i18n'
@@ -2716,7 +2718,7 @@ export default function CourseGradebookPage() {
   return (
     <RoleGuard>
       <DashboardShell
-      title={course ? `${course.courseCode} - ${course.courseName}` : t.courses.openGradebook}
+      title={course ? course.courseName : t.courses.openGradebook}
       description={
         course
           ? `${getDepartmentLabel(course.department, locale)} • ${course.credits} ${t.courses.credits} (${course.totalHours} ${locale === 'en' ? 'hrs' : 'คาบ'}) • ${formatMsg(t.common.studentsCount, { count: activeStudents.length })}${inactiveStudents.length > 0 ? ` (+${inactiveStudents.length} ${t.gradebook.inactiveStudentBadge})` : ''}`
@@ -2727,89 +2729,35 @@ export default function CourseGradebookPage() {
       actions={
         <div className="flex items-center gap-1.5 sm:gap-2">
           {/* Auto-save Status Indicator */}
-          <div className="flex items-center gap-1.5 px-2 py-1.5 sm:px-3 sm:py-1.5 rounded-xl border border-border bg-card text-xs font-semibold shrink-0">
+          <div
+            className="flex items-center gap-1.5 px-2 py-1.5 sm:px-2.5 sm:py-1.5 rounded-xl border border-border bg-card text-xs font-semibold shrink-0"
+            title={
+              saveStatus === 'saving'
+                ? t.gradebook.savingStatus
+                : saveStatus === 'saved'
+                ? t.gradebook.savedStatus
+                : t.gradebook.unsavedStatus
+            }
+          >
             {saveStatus === 'saving' && (
               <>
                 <Clock className="w-3.5 h-3.5 text-amber-500 animate-spin shrink-0" />
-                <span className="hidden sm:inline text-amber-600 dark:text-amber-400">{t.gradebook.savingStatus}</span>
+                <span className="hidden md:inline text-amber-600 dark:text-amber-400">{t.gradebook.savingStatus}</span>
               </>
             )}
             {saveStatus === 'saved' && (
               <>
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-500 shrink-0" />
-                <span className="hidden sm:inline text-emerald-600 dark:text-emerald-400">{t.gradebook.savedStatus}</span>
+                <span className="hidden md:inline text-emerald-600 dark:text-emerald-400">{t.gradebook.savedStatus}</span>
               </>
             )}
             {saveStatus === 'error' && (
               <>
                 <AlertCircle className="w-3.5 h-3.5 text-red-500 shrink-0" />
-                <span className="hidden sm:inline text-red-600 dark:text-red-400">{t.gradebook.unsavedStatus}</span>
+                <span className="hidden md:inline text-red-600 dark:text-red-400">{t.gradebook.unsavedStatus}</span>
               </>
             )}
           </div>
-
-          {/* Sync New Students & SGS Seat Numbers Button */}
-          <button
-            type="button"
-            onClick={handleSyncCourseStudents}
-            disabled={isSyncingStudents}
-            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0 disabled:opacity-50"
-            title={t.common.refresh}
-          >
-            <RefreshCw className={`w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400 ${isSyncingStudents ? 'animate-spin' : ''}`} />
-            <span className="hidden xl:inline">{t.common.refresh}</span>
-          </button>
-
-          {/* Course Info & PP5 Attachments Button */}
-          <button
-            type="button"
-            onClick={handleOpenCourseInfo}
-            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title={t.gradebook.btnAttachments}
-          >
-            <BookOpen className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-            <span className="hidden lg:inline">{t.gradebook.btnAttachments}</span>
-          </button>
-
-          {/* Print PP5 Report Button */}
-          <Link
-            href={`/courses/${courseId}/pp5`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title={t.gradebook.btnPp5}
-          >
-            <Printer className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-            <span className="hidden md:inline">{t.gradebook.btnPp5}</span>
-          </Link>
-
-          {/* Print 0 / ร / มส. Official Memo Button */}
-          <Link
-            href={`/courses/${courseId}/memo`}
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title={t.gradebook.btnMemo}
-          >
-            <FileWarning className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-rose-600 dark:text-rose-400" />
-            <span className="hidden lg:inline">{t.gradebook.btnMemo}</span>
-            {failingMemoCount > 0 && (
-              <span className="px-1.5 py-0.2 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold">
-                {failingMemoCount}
-              </span>
-            )}
-          </Link>
-
-          {/* Manage Columns Button */}
-          <button
-            type="button"
-            onClick={() => setIsColumnModalOpen(true)}
-            className="flex items-center gap-1 sm:gap-1.5 px-2 py-1.5 sm:px-3 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
-            title={t.gradebook.btnEditColumns}
-          >
-            <Settings2 className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
-            <span className="hidden sm:inline">{t.gradebook.btnEditColumns}</span>
-          </button>
 
           {/* Submit Verification Button */}
           <button
@@ -2827,13 +2775,98 @@ export default function CourseGradebookPage() {
           >
             <Send className="w-3.5 h-3.5 shrink-0" />
             <span className="hidden sm:inline">{t.gradebook.btnSubmitVerify}</span>
-            <span className="sm:hidden">{t.gradebook.btnSubmitVerify}</span>
+            <span className="sm:hidden">{t.gradebook.btnSubmitShort}</span>
           </button>
+
+          {/* Mobile / Tablet Tools Dropdown Menu */}
+          <DropdownMenu.Root>
+            <DropdownMenu.Trigger asChild>
+              <button
+                type="button"
+                className="lg:hidden relative flex items-center gap-1 px-2.5 py-1.5 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
+                title={t.gradebook.btnTools}
+                aria-label={t.gradebook.btnTools}
+              >
+                <MoreVertical className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
+                <span className="hidden sm:inline">{t.gradebook.btnTools}</span>
+                {failingMemoCount > 0 && (
+                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0 absolute -top-0.5 -right-0.5 ring-2 ring-card" />
+                )}
+              </button>
+            </DropdownMenu.Trigger>
+            <DropdownMenu.Portal>
+              <DropdownMenu.Content
+                align="end"
+                sideOffset={6}
+                collisionPadding={12}
+                className="z-50 w-60 max-w-[calc(100vw-1.5rem)] rounded-2xl border border-border bg-card p-1.5 shadow-xl text-xs"
+              >
+                <DropdownMenu.Item
+                  disabled={isSyncingStudents}
+                  onSelect={handleSyncCourseStudents}
+                  className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-xl text-xs font-semibold text-foreground hover:bg-muted focus:bg-muted focus:outline-none cursor-pointer data-[disabled]:opacity-50 data-[disabled]:cursor-not-allowed"
+                >
+                  <RefreshCw className={`w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400 ${isSyncingStudents ? 'animate-spin' : ''}`} />
+                  <span className="truncate">{t.gradebook.btnSyncStudents}</span>
+                </DropdownMenu.Item>
+
+                <DropdownMenu.Item
+                  onSelect={() => setIsColumnModalOpen(true)}
+                  className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-xl text-xs font-semibold text-foreground hover:bg-muted focus:bg-muted focus:outline-none cursor-pointer"
+                >
+                  <Settings2 className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
+                  <span className="truncate">{t.gradebook.btnEditColumns}</span>
+                </DropdownMenu.Item>
+
+                <DropdownMenu.Item
+                  onSelect={handleOpenCourseInfo}
+                  className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-xl text-xs font-semibold text-foreground hover:bg-muted focus:bg-muted focus:outline-none cursor-pointer"
+                >
+                  <BookOpen className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
+                  <span className="truncate">{t.gradebook.btnAttachments}</span>
+                </DropdownMenu.Item>
+
+                <DropdownMenu.Separator className="my-1 h-px bg-border" />
+
+                <DropdownMenu.Item asChild>
+                  <Link
+                    href={`/courses/${courseId}/pp5`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center gap-2.5 w-full px-3 py-2.5 rounded-xl text-xs font-semibold text-foreground hover:bg-muted focus:bg-muted focus:outline-none cursor-pointer"
+                  >
+                    <Printer className="w-4 h-4 shrink-0 text-brand-600 dark:text-brand-400" />
+                    <span className="truncate">{t.gradebook.btnPp5}</span>
+                  </Link>
+                </DropdownMenu.Item>
+
+                <DropdownMenu.Item asChild>
+                  <Link
+                    href={`/courses/${courseId}/memo`}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="flex items-center justify-between gap-2 w-full px-3 py-2.5 rounded-xl text-xs font-semibold text-foreground hover:bg-muted focus:bg-muted focus:outline-none cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2.5 min-w-0">
+                      <FileWarning className="w-4 h-4 shrink-0 text-rose-600 dark:text-rose-400" />
+                      <span className="truncate">{t.gradebook.btnMemo}</span>
+                    </span>
+                    {failingMemoCount > 0 && (
+                      <span className="px-1.5 py-0.5 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold shrink-0">
+                        {failingMemoCount}
+                      </span>
+                    )}
+                  </Link>
+                </DropdownMenu.Item>
+              </DropdownMenu.Content>
+            </DropdownMenu.Portal>
+          </DropdownMenu.Root>
 
           <Link
             href="/courses"
             className="p-1.5 sm:p-2 rounded-xl border border-border hover:bg-muted text-muted-foreground hover:text-foreground transition-all shrink-0"
             title={t.gradebook.backToCourses}
+            aria-label={t.gradebook.backToCourses}
           >
             <ArrowLeft className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0" />
           </Link>
@@ -2841,6 +2874,69 @@ export default function CourseGradebookPage() {
       }
     >
       <div className="space-y-4">
+        {/* Desktop Course Tools Strip */}
+        <div className="hidden lg:flex flex-wrap items-center justify-between gap-2 bg-card border border-border/80 rounded-2xl px-3 py-2 shadow-2xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsColumnModalOpen(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
+              title={t.gradebook.btnEditColumns}
+            >
+              <Settings2 className="w-3.5 h-3.5 shrink-0 text-brand-600 dark:text-brand-400" />
+              <span>{t.gradebook.btnEditColumns}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenCourseInfo}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
+              title={t.gradebook.btnAttachments}
+            >
+              <BookOpen className="w-3.5 h-3.5 shrink-0 text-brand-600 dark:text-brand-400" />
+              <span>{t.gradebook.btnAttachments}</span>
+            </button>
+
+            <Link
+              href={`/courses/${courseId}/pp5`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
+              title={t.gradebook.btnPp5}
+            >
+              <Printer className="w-3.5 h-3.5 shrink-0 text-brand-600 dark:text-brand-400" />
+              <span>{t.gradebook.btnPp5}</span>
+            </Link>
+
+            <Link
+              href={`/courses/${courseId}/memo`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
+              title={t.gradebook.btnMemo}
+            >
+              <FileWarning className="w-3.5 h-3.5 shrink-0 text-rose-600 dark:text-rose-400" />
+              <span>{t.gradebook.btnMemo}</span>
+              {failingMemoCount > 0 && (
+                <span className="px-1.5 py-0.2 rounded-md bg-rose-50 dark:bg-rose-950/60 text-rose-700 dark:text-rose-300 border border-rose-200 dark:border-rose-800 text-[10px] font-bold">
+                  {failingMemoCount}
+                </span>
+              )}
+            </Link>
+          </div>
+
+          <button
+            type="button"
+            onClick={handleSyncCourseStudents}
+            disabled={isSyncingStudents}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-border bg-background hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0 disabled:opacity-50"
+            title={t.gradebook.btnSyncStudents}
+          >
+            <RefreshCw className={`w-3.5 h-3.5 shrink-0 text-brand-600 dark:text-brand-400 ${isSyncingStudents ? 'animate-spin' : ''}`} />
+            <span>{t.gradebook.btnSyncStudents}</span>
+          </button>
+        </div>
+
         {/* 3-Round Verification Status Tracker Bar */}
         {course?.verifications && course.verifications.length > 0 && (
           <div className="bg-card border border-border/80 rounded-2xl p-3 shadow-2xs">
@@ -2908,7 +3004,7 @@ export default function CourseGradebookPage() {
                 กำลังรอการพิจารณาอนุมัติปลดล็อกแก้ไขคะแนน ({unlockRequestedRounds.map((r) => `ระยะที่ ${r.round}`).join(', ')})
               </span>
             </div>
-            <div className="space-y-1.5 pl-6">
+            <div className="space-y-1.5 pl-0 sm:pl-6">
               {unlockRequestedRounds.map((r) => (
                 <div key={r.round} className="p-2.5 rounded-xl bg-background/80 border border-sky-200 dark:border-sky-900/60 text-foreground">
                   <div className="font-bold text-sky-900 dark:text-sky-200 mb-1">
@@ -2953,7 +3049,7 @@ export default function CourseGradebookPage() {
                 <span>เปิดหน้าต่างส่งตรวจอีกครั้ง</span>
               </button>
             </div>
-            <div className="space-y-1.5 pl-6">
+            <div className="space-y-1.5 pl-0 sm:pl-6">
               {revisionRounds.map((r) => (
                 <div key={r.round} className="p-2.5 rounded-xl bg-background/80 border border-amber-200 dark:border-amber-900/60 text-foreground">
                   <div className="font-bold text-amber-900 dark:text-amber-200 mb-1">
@@ -2983,7 +3079,7 @@ export default function CourseGradebookPage() {
           <button
             type="button"
             onClick={() => setActiveMode('ATTENDANCE')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-3 py-2 sm:px-4 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               activeMode === 'ATTENDANCE'
                 ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -2996,7 +3092,7 @@ export default function CourseGradebookPage() {
           <button
             type="button"
             onClick={() => setActiveMode('SCORES')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-3 py-2 sm:px-4 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               activeMode === 'SCORES'
                 ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -3009,7 +3105,7 @@ export default function CourseGradebookPage() {
           <button
             type="button"
             onClick={() => setActiveMode('DESIRABLE')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-3 py-2 sm:px-4 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               activeMode === 'DESIRABLE'
                 ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -3022,7 +3118,7 @@ export default function CourseGradebookPage() {
           <button
             type="button"
             onClick={() => setActiveMode('READING')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-3 py-2 sm:px-4 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               activeMode === 'READING'
                 ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -3035,7 +3131,7 @@ export default function CourseGradebookPage() {
           <button
             type="button"
             onClick={() => setActiveMode('COMPETENCY')}
-            className={`flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-bold whitespace-nowrap transition-all cursor-pointer ${
+            className={`flex items-center gap-2 px-3 py-2 sm:px-4 rounded-xl text-xs font-bold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
               activeMode === 'COMPETENCY'
                 ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/20'
                 : 'text-muted-foreground hover:text-foreground hover:bg-muted'
@@ -3047,19 +3143,19 @@ export default function CourseGradebookPage() {
         </div>
 
         {/* Room Dropdown Selection & Controls Bar */}
-        <div className="bg-card border border-border p-3 rounded-2xl shadow-xs flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="bg-card border border-border p-3 rounded-2xl shadow-xs flex flex-col lg:flex-row lg:items-center justify-between gap-3">
           {/* Room Dropdown Select (Prompt requirement 1) */}
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex items-center gap-2">
-              <label htmlFor="room-select" className="text-xs font-bold text-muted-foreground whitespace-nowrap">
+          <div className="flex items-center gap-2.5 flex-wrap min-w-0">
+            <div className="flex items-center gap-2 w-full sm:w-auto min-w-0">
+              <label htmlFor="room-select" className="text-xs font-bold text-muted-foreground whitespace-nowrap shrink-0">
                 {t.common.room}:
               </label>
-              <div className="relative">
+              <div className="relative flex-1 sm:flex-none min-w-0">
                 <select
                   id="room-select"
                   value={selectedRoomTab}
                   onChange={(e) => setSelectedRoomTab(e.target.value)}
-                  className="appearance-none pl-3 pr-8 py-1.5 text-xs font-bold rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 cursor-pointer shadow-xs min-w-44"
+                  className="appearance-none w-full sm:w-auto max-w-full min-w-0 sm:min-w-44 pl-3 pr-8 py-2 sm:py-1.5 text-xs font-bold rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30 cursor-pointer shadow-xs truncate"
                 >
                   <option value="ALL">★ {t.gradebook.allRoomsTab} ({formatMsg(t.common.studentsCount, { count: activeStudents.length })})</option>
                   {sortRooms(rooms).map((room) => {
@@ -3313,14 +3409,14 @@ export default function CourseGradebookPage() {
           </div>
 
           {/* Search Input */}
-          <div className="relative sm:w-60 shrink-0">
+          <div className="relative w-full lg:w-60 shrink-0">
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground" />
             <input
               type="text"
               placeholder="ค้นหาชื่อ, รหัส..."
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              className="w-full pl-9 pr-3 py-1.5 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
+              className="w-full pl-9 pr-3 py-2 sm:py-1.5 text-xs rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
             />
           </div>
         </div>
@@ -3462,7 +3558,7 @@ export default function CourseGradebookPage() {
                       return (
                         <th
                           key={header.id}
-                          className={`p-1.5 font-bold border-r border-border/60 select-none ${widthClass}`}
+                          className={`p-1.5 font-bold border-r border-border/60 select-none whitespace-nowrap ${widthClass}`}
                         >
                           {flexRender(header.column.columnDef.header, header.getContext())}
                         </th>
@@ -4005,7 +4101,7 @@ export default function CourseGradebookPage() {
                 />
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-border">
                 <button
                   type="button"
                   onClick={() => setIsOverrideModalOpen(false)}
@@ -4101,7 +4197,7 @@ export default function CourseGradebookPage() {
                 </p>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
                 <button
                   type="button"
                   onClick={() => setIsAttendanceConfigOpen(false)}
@@ -4300,7 +4396,7 @@ export default function CourseGradebookPage() {
             </div>
 
             {/* Footer Buttons */}
-            <div className="flex items-center justify-end gap-2 pt-3 border-t border-border">
+            <div className="flex flex-wrap items-center justify-end gap-2 pt-3 border-t border-border">
               <button
                 type="button"
                 onClick={() => setIsVerificationModalOpen(false)}
@@ -4323,7 +4419,7 @@ export default function CourseGradebookPage() {
                   }
 
                   return (
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center justify-end gap-2">
                       <span className="px-3 py-2 rounded-xl bg-muted text-muted-foreground border border-border text-xs font-semibold">
                         {isAcademicApproved ? 'วิชาการอนุมัติแล้ว' : 'ส่งตรวจแล้ว (รอตรวจรับรอง)'}
                       </span>
@@ -4435,7 +4531,7 @@ export default function CourseGradebookPage() {
                 </ul>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-border">
+              <div className="flex flex-wrap items-center justify-end gap-2 pt-2 border-t border-border">
                 <button
                   type="button"
                   onClick={() => setIsUnlockModalOpen(false)}

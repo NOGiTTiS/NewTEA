@@ -452,34 +452,64 @@ func ResetMilestones(c *fiber.Ctx) error {
 	})
 }
 
-// GetAdvisorRooms returns rooms assigned to the logged-in advisory teacher and all 45 rooms
+// resolveAdvisorRoomScope determines the advisor's accessible rooms and whether they can view all rooms.
+func resolveAdvisorRoomScope(user *models.User, allRoomIDs []string, assignedRoomIDs []string) ([]string, bool) {
+	if allRoomIDs == nil {
+		allRoomIDs = make([]string, 0)
+	}
+	if user != nil && middleware.IsAcademicOrAbove(user) {
+		return allRoomIDs, true
+	}
+	if assignedRoomIDs == nil {
+		assignedRoomIDs = make([]string, 0)
+	}
+	return assignedRoomIDs, false
+}
+
+// canAccessAdvisorRoom checks whether a user is allowed to view a room's advisor dashboard.
+func canAccessAdvisorRoom(user *models.User, advisors []models.RoomAdvisor) bool {
+	if user == nil {
+		return false
+	}
+	if middleware.IsAcademicOrAbove(user) {
+		return true
+	}
+	for _, a := range advisors {
+		if a.UserID == user.ID {
+			return true
+		}
+	}
+	return false
+}
+
+// GetAdvisorRooms returns rooms assigned to the logged-in advisory teacher and all rooms
 func GetAdvisorRooms(c *fiber.Ctx) error {
 	user := middleware.GetCurrentUser(c)
 
-	// Always get all 45 rooms ordered
+	// Always get all rooms ordered
 	var allRooms []models.Room
 	database.DB.Order("grade_level asc, room_number asc").Find(&allRooms)
-	var allRoomIDs []string
+	allRoomIDs := make([]string, 0, len(allRooms))
 	for _, r := range allRooms {
 		allRoomIDs = append(allRoomIDs, r.ID)
 	}
 
-	var assignedRooms []string
-	if user != nil && middleware.IsAcademicOrAbove(user) {
-		// Admin/Academic can see all
-		assignedRooms = allRoomIDs
-	} else if user != nil {
+	userAssignedIDs := make([]string, 0)
+	if user != nil && !middleware.IsAcademicOrAbove(user) {
 		var advisors []models.RoomAdvisor
 		database.DB.Where("user_id = ?", user.ID).Find(&advisors)
 		for _, a := range advisors {
-			assignedRooms = append(assignedRooms, a.RoomID)
+			userAssignedIDs = append(userAssignedIDs, a.RoomID)
 		}
 	}
 
+	assignedRooms, canViewAllRooms := resolveAdvisorRoomScope(user, allRoomIDs, userAssignedIDs)
+
 	return c.JSON(fiber.Map{
-		"rooms":         allRoomIDs, // Default to all 45 rooms so select is never empty
-		"assignedRooms": assignedRooms,
-		"allRooms":      allRoomIDs,
+		"rooms":           allRoomIDs,
+		"assignedRooms":   assignedRooms,
+		"allRooms":        allRoomIDs,
+		"canViewAllRooms": canViewAllRooms,
 	})
 }
 
@@ -499,16 +529,7 @@ func GetAdvisorRoomDashboard(c *fiber.Ctx) error {
 	var advisors []models.RoomAdvisor
 	database.DB.Preload("User").Where("room_id = ?", roomID).Order("advisor_order asc").Find(&advisors)
 
-	isAuthorized := middleware.IsAcademicOrAbove(user)
-	if !isAuthorized {
-		for _, a := range advisors {
-			if a.UserID == user.ID {
-				isAuthorized = true
-				break
-			}
-		}
-	}
-	if !isAuthorized {
+	if !canAccessAdvisorRoom(user, advisors) {
 		return c.Status(fiber.StatusForbidden).JSON(fiber.Map{
 			"error": "Forbidden: ท่านไม่ได้รับมอบหมายให้เป็นครูที่ปรึกษาประจำห้องนี้",
 		})

@@ -251,9 +251,12 @@ export interface Dictionary {
     autoSaveHint: string
     btnAddColumn: string
     btnEditColumns: string
+    btnTools: string
+    btnSyncStudents: string
     btnCourseInfo: string
     btnAttachments: string
     btnSubmitVerify: string
+    btnSubmitShort: string
     btnRequestUnlock: string
     btnPp5: string
     btnMemo: string
@@ -361,6 +364,9 @@ export interface Dictionary {
     colElective: string
     colStatus: string
     noRoomsAssigned: string
+    noRoomsAssignedDesc: string
+    goToCourses: string
+    assignedRoomsCount: string
     noStudentsFound: string
     loadingError: string
   }
