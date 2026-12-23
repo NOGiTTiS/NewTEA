@@ -59,7 +59,7 @@ import {
   RefreshCw,
   ExternalLink,
   FileWarning,
-  MoreVertical
+  EllipsisVertical
 } from 'lucide-react'
 import * as DropdownMenu from '@radix-ui/react-dropdown-menu'
 import { toast } from 'sonner'
@@ -2783,15 +2783,12 @@ export default function CourseGradebookPage() {
             <DropdownMenu.Trigger asChild>
               <button
                 type="button"
-                className="lg:hidden relative flex items-center gap-1 px-2.5 py-1.5 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
+                className="lg:hidden flex items-center gap-1 px-2.5 py-1.5 sm:py-2 rounded-xl border border-border bg-card hover:bg-muted text-foreground text-xs font-semibold transition-all cursor-pointer shrink-0"
                 title={t.gradebook.btnTools}
                 aria-label={t.gradebook.btnTools}
               >
-                <MoreVertical className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
+                <EllipsisVertical className="w-3.5 h-3.5 sm:w-4 sm:h-4 shrink-0 text-brand-600 dark:text-brand-400" />
                 <span className="hidden sm:inline">{t.gradebook.btnTools}</span>
-                {failingMemoCount > 0 && (
-                  <span className="w-2 h-2 rounded-full bg-rose-500 shrink-0 absolute -top-0.5 -right-0.5 ring-2 ring-card" />
-                )}
               </button>
             </DropdownMenu.Trigger>
             <DropdownMenu.Portal>
