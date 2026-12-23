@@ -94,8 +94,9 @@ export default function CoursesManagementPage() {
   const [allTeachers, setAllTeachers] = React.useState<TeacherUser[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
 
-  // Scope: 'my' (วิชาของฉัน) vs 'all' (วิชาทั้งหมดในโรงเรียน)
+  // Scope: 'my' (วิชาของฉัน) vs 'all' (วิชาทั้งหมดในโรงเรียน หรือในกลุ่มสาระฯ ตามสิทธิ์)
   const [scope, setScope] = React.useState<'my' | 'all'>('my')
+  const [allScopeMode, setAllScopeMode] = React.useState<'none' | 'department' | 'school'>('none')
   const [myCount, setMyCount] = React.useState(0)
   const [allCount, setAllCount] = React.useState(0)
 
@@ -209,10 +210,17 @@ export default function CoursesManagementPage() {
         courses: CourseSummary[]
         myCount?: number
         allCount?: number
+        canViewAll?: boolean
+        allScopeMode?: 'none' | 'department' | 'school'
       }>(`/api/courses?${params.toString()}`, { signal })
       setCourses(res.courses || [])
       if (typeof res.myCount === 'number') setMyCount(res.myCount)
       if (typeof res.allCount === 'number') setAllCount(res.allCount)
+      const resolvedScopeMode = res.allScopeMode || (res.canViewAll ? 'school' : 'none')
+      setAllScopeMode(resolvedScopeMode)
+      if (resolvedScopeMode === 'none' && scope !== 'my') {
+        setScope('my')
+      }
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') return
       toast.error('ไม่สามารถโหลดรายวิชาได้')
@@ -641,7 +649,7 @@ export default function CoursesManagementPage() {
       <div className="space-y-6">
         {/* Scope Switcher Tabs & Academic Term Filter */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-border pb-3">
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 flex-wrap">
             <button
               type="button"
               onClick={() => {
@@ -654,8 +662,8 @@ export default function CoursesManagementPage() {
                   : 'border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
               }`}
             >
-              <BookOpen className="w-4 h-4" />
-              <span>{locale === 'en' ? 'My Courses' : 'รายวิชาของฉัน'}</span>
+              <BookOpen className="w-4 h-4 shrink-0" />
+              <span>{t.courses.myCoursesTab}</span>
               <span
                 className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
                   scope === 'my'
@@ -667,30 +675,34 @@ export default function CoursesManagementPage() {
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={() => {
-                setScope('all')
-                setCurrentPage(1)
-              }}
-              className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
-                scope === 'all'
-                  ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/25 ring-2 ring-brand-500/20'
-                  : 'border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
-              }`}
-            >
-              <Layers className="w-4 h-4" />
-              <span>{locale === 'en' ? 'All School Courses' : 'รายวิชาทั้งหมดในโรงเรียน'}</span>
-              <span
-                className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+            {allScopeMode !== 'none' && (
+              <button
+                type="button"
+                onClick={() => {
+                  setScope('all')
+                  setCurrentPage(1)
+                }}
+                className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs font-semibold transition-all cursor-pointer ${
                   scope === 'all'
-                    ? 'bg-white/20 text-white'
-                    : 'bg-muted text-muted-foreground'
+                    ? 'bg-brand-500 text-white shadow-xs shadow-brand-500/25 ring-2 ring-brand-500/20'
+                    : 'border border-border bg-card text-muted-foreground hover:bg-muted hover:text-foreground'
                 }`}
               >
-                {allCount}
-              </span>
-            </button>
+                <Layers className="w-4 h-4 shrink-0" />
+                <span>
+                  {allScopeMode === 'department' ? t.courses.deptCoursesTab : t.courses.allSchoolCoursesTab}
+                </span>
+                <span
+                  className={`px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                    scope === 'all'
+                      ? 'bg-white/20 text-white'
+                      : 'bg-muted text-muted-foreground'
+                  }`}
+                >
+                  {allCount}
+                </span>
+              </button>
+            )}
           </div>
 
           {/* Academic Term Selector Dropdown */}

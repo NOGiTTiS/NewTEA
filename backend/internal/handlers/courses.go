@@ -54,6 +54,21 @@ type CreateCourseInput struct {
 	Teachers        []CourseTeacherInput `json:"teachers"`
 }
 
+// resolveCourseListScope returns the maximum list scope allowed for the user:
+// "school" (SUPER_ADMIN/ADMIN/ACADEMIC), "department" (DEPT_HEAD with department), or "none".
+func resolveCourseListScope(user *models.User) string {
+	if user == nil {
+		return "none"
+	}
+	if middleware.IsAcademicOrAbove(user) {
+		return "school"
+	}
+	if strings.EqualFold(user.Role, "DEPT_HEAD") && strings.TrimSpace(user.Department) != "" {
+		return "department"
+	}
+	return "none"
+}
+
 // GetCourses lists courses with filter options
 func GetCourses(c *fiber.Ctx) error {
 	termID := c.Query("term_id")
@@ -107,12 +122,16 @@ func GetCourses(c *fiber.Ctx) error {
 
 	// Scoping logic:
 	// - scope == "my": filter to only courses created by or taught by current user
-	// - scope == "all": permitted only for SUPER_ADMIN, ADMIN, ACADEMIC (DEPT_HEAD sees own department; TEACHER forced to "my")
+	// - scope == "all": permitted only for SUPER_ADMIN, ADMIN, ACADEMIC ("school")
+	//   or DEPT_HEAD with department ("department"); TEACHER/ADVISOR forced to "my"
+	allScopeMode := resolveCourseListScope(currentUser)
+	canViewAll := allScopeMode != "none"
+
 	if currentUser == nil {
 		query = query.Where("1 = 0")
-	} else if scope == "all" && middleware.IsAcademicOrAbove(currentUser) {
+	} else if scope == "all" && allScopeMode == "school" {
 		// Allowed to see all courses
-	} else if scope == "all" && strings.EqualFold(currentUser.Role, "DEPT_HEAD") && strings.TrimSpace(currentUser.Department) != "" {
+	} else if scope == "all" && allScopeMode == "department" {
 		query = query.Where("courses.department = ?", currentUser.Department)
 	} else {
 		query = query.Where(
@@ -126,11 +145,17 @@ func GetCourses(c *fiber.Ctx) error {
 		return internalError(c, 500, "ไม่สามารถโหลดรายการรายวิชาได้", err)
 	}
 
-	// Calculate counts for badges
+	// Calculate counts for badges scoped strictly to what the user is permitted to see
 	var myCount int64 = 0
 	var allCount int64 = 0
 	if resolvedTermID != uuid.Nil {
-		database.DB.Model(&models.Course{}).Where("term_id = ?", resolvedTermID).Count(&allCount)
+		if allScopeMode == "school" {
+			database.DB.Model(&models.Course{}).Where("term_id = ?", resolvedTermID).Count(&allCount)
+		} else if allScopeMode == "department" && currentUser != nil {
+			database.DB.Model(&models.Course{}).
+				Where("term_id = ? AND department = ?", resolvedTermID, currentUser.Department).
+				Count(&allCount)
+		}
 		if currentUser != nil {
 			database.DB.Model(&models.Course{}).
 				Where("term_id = ? AND (created_by_id = ? OR id IN (SELECT course_id FROM course_teachers WHERE user_id = ?))",
@@ -225,10 +250,12 @@ func GetCourses(c *fiber.Ctx) error {
 	}
 
 	return c.JSON(fiber.Map{
-		"total":    len(summaries),
-		"courses":  summaries,
-		"myCount":  myCount,
-		"allCount": allCount,
+		"total":        len(summaries),
+		"courses":      summaries,
+		"myCount":      myCount,
+		"allCount":     allCount,
+		"canViewAll":   canViewAll,
+		"allScopeMode": allScopeMode,
 	})
 }
 

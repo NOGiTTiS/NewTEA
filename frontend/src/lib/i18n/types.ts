@@ -170,6 +170,9 @@ export interface Dictionary {
     filterAllTerms: string
     filterAllDepts: string
     myCoursesCount: string
+    myCoursesTab: string
+    allSchoolCoursesTab: string
+    deptCoursesTab: string
     coTeachingBadge: string
     ownerBadge: string
     openGradebook: string
