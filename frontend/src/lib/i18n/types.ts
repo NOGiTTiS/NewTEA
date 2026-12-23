@@ -205,6 +205,20 @@ export interface Dictionary {
     addCoTeacher: string
     removeCoTeacher: string
     assignedRooms: string
+    selectCoTeacherLabel: string
+    searchTeacherPlaceholder: string
+    sameDeptOnly: string
+    sameDeptBadge: string
+    allDepartmentsOption: string
+    teachersFoundCount: string
+    loadingTeachers: string
+    loadTeachersError: string
+    noMatchingTeachers: string
+    allTeachersAssigned: string
+    clearFilters: string
+    changeSelectedTeacher: string
+    showAllTeachers: string
+    retryLoad: string
     saveSuccess: string
     saveError: string
     deleteConfirmTitle: string

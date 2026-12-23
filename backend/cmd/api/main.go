@@ -175,6 +175,7 @@ func main() {
 
 	// Primary Teacher / Creator / Academic / Admin / SuperAdmin only for destructive, structural & submission ops
 	courseMgmt.Delete("", middleware.RequireCoursePrimaryOrAdmin, handlers.DeleteCourse)
+	courseMgmt.Get("/co-teachers/candidates", middleware.RequireCoursePrimaryOrAdmin, handlers.GetCoTeacherCandidates)
 	courseMgmt.Post("/co-teachers", middleware.RequireCoursePrimaryOrAdmin, handlers.AddCoTeacher)
 	courseMgmt.Put("/teachers/:teacherId", middleware.RequireCoursePrimaryOrAdmin, handlers.UpdateCourseTeacherRooms)
 	courseMgmt.Delete("/co-teachers/:teacherId", middleware.RequireCoursePrimaryOrAdmin, handlers.RemoveCoTeacher)

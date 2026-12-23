@@ -5,6 +5,7 @@ import Link from 'next/link'
 import { DashboardShell } from '@/components/dashboard-shell'
 import { RoleGuard } from '@/components/role-guard'
 import { Pagination } from '@/components/pagination'
+import { TeacherSearchPicker } from '@/components/teacher-search-picker'
 import { paginateArray } from '@/lib/pagination'
 import { fetchApi } from '@/lib/api'
 import { DEPARTMENTS } from '@/lib/constants'
@@ -73,6 +74,7 @@ interface CourseSummary {
   isOwner?: boolean
   isTeacher?: boolean
   canEdit?: boolean
+  canManageTeachers?: boolean
 }
 
 const STANDARD_ELECTIVES = [
@@ -91,7 +93,6 @@ export default function CoursesManagementPage() {
   useSession()
   const { t, locale } = useT()
   const [courses, setCourses] = React.useState<CourseSummary[]>([])
-  const [allTeachers, setAllTeachers] = React.useState<TeacherUser[]>([])
   const [isLoading, setIsLoading] = React.useState(true)
 
   // Scope: 'my' (วิชาของฉัน) vs 'all' (วิชาทั้งหมดในโรงเรียน หรือในกลุ่มสาระฯ ตามสิทธิ์)
@@ -148,6 +149,10 @@ export default function CoursesManagementPage() {
   // Co-Teachers Modal State
   const [selectedCourseForCoTeachers, setSelectedCourseForCoTeachers] = React.useState<CourseSummary | null>(null)
   const [isCoTeacherModalOpen, setIsCoTeacherModalOpen] = React.useState(false)
+  const [coTeacherCandidates, setCoTeacherCandidates] = React.useState<TeacherUser[]>([])
+  const [isLoadingCandidates, setIsLoadingCandidates] = React.useState(false)
+  const [candidatesError, setCandidatesError] = React.useState<string | null>(null)
+  const candidatesAbortRef = React.useRef<AbortController | null>(null)
   const [selectedTeacherId, setSelectedTeacherId] = React.useState('')
   const [assignAllRooms, setAssignAllRooms] = React.useState(true)
   const [assignedTeacherRooms, setAssignedTeacherRooms] = React.useState<string[]>([])
@@ -170,15 +175,14 @@ export default function CoursesManagementPage() {
   const [terms, setTerms] = React.useState<AcademicTerm[]>([])
   const [selectedTermId, setSelectedTermId] = React.useState<string>('')
 
-  // Load initial reference data (terms, teachers, rooms) in parallel
+  // Load initial reference data (terms, rooms) in parallel
   const [allSystemRooms, setAllSystemRooms] = React.useState<string[]>([])
   React.useEffect(() => {
     const controller = new AbortController()
     Promise.allSettled([
       fetchApi<{ terms: AcademicTerm[] }>('/api/terms', { signal: controller.signal }),
-      fetchApi<{ teachers: TeacherUser[] }>('/api/advisors', { signal: controller.signal }),
       fetchApi<{ rooms: { id: string }[] }>('/api/rooms', { signal: controller.signal })
-    ]).then(([termsRes, advisorsRes, roomsRes]) => {
+    ]).then(([termsRes, roomsRes]) => {
       if (controller.signal.aborted) return
       if (termsRes.status === 'fulfilled') {
         const fetched = termsRes.value.terms || []
@@ -186,15 +190,45 @@ export default function CoursesManagementPage() {
         const active = fetched.find((t) => t.isActive) || fetched[0]
         if (active) setSelectedTermId(active.id)
       }
-      if (advisorsRes.status === 'fulfilled') {
-        setAllTeachers(advisorsRes.value.teachers || [])
-      }
       if (roomsRes.status === 'fulfilled' && roomsRes.value?.rooms) {
         setAllSystemRooms(sortRooms(roomsRes.value.rooms.map((r) => r.id)))
       }
     })
     return () => controller.abort()
   }, [])
+
+  React.useEffect(() => {
+    return () => {
+      candidatesAbortRef.current?.abort()
+    }
+  }, [])
+
+  const loadCoTeacherCandidates = React.useCallback(async (courseId: string) => {
+    candidatesAbortRef.current?.abort()
+    const controller = new AbortController()
+    candidatesAbortRef.current = controller
+    setIsLoadingCandidates(true)
+    setCandidatesError(null)
+    try {
+      const res = await fetchApi<{ teachers: TeacherUser[] }>(
+        `/api/courses/${courseId}/co-teachers/candidates`,
+        { signal: controller.signal }
+      )
+      if (!controller.signal.aborted) {
+        setCoTeacherCandidates(res.teachers || [])
+      }
+    } catch (err: unknown) {
+      if (err instanceof DOMException && err.name === 'AbortError') return
+      if (!controller.signal.aborted) {
+        setCoTeacherCandidates([])
+        setCandidatesError((err as Error)?.message || t.courses.loadTeachersError)
+      }
+    } finally {
+      if (!controller.signal.aborted) {
+        setIsLoadingCandidates(false)
+      }
+    }
+  }, [t.courses.loadTeachersError])
 
   // Load Courses
   const loadCourses = React.useCallback(async (signal?: AbortSignal) => {
@@ -452,7 +486,18 @@ export default function CoursesManagementPage() {
     setAssignAllRooms(true)
     setAssignedTeacherRooms(getCourseActiveRooms(course))
     setAutoAdjustPrimary(true)
+    setCoTeacherCandidates([])
+    setCandidatesError(null)
     setIsCoTeacherModalOpen(true)
+    void loadCoTeacherCandidates(course.id)
+  }
+
+  const closeCoTeacherModal = () => {
+    candidatesAbortRef.current?.abort()
+    setIsCoTeacherModalOpen(false)
+    setEditingTeacherAssignmentId(null)
+    setSelectedTeacherId('')
+    setCandidatesError(null)
   }
 
   // Toggle assigned room for co-teacher
@@ -853,7 +898,7 @@ export default function CoursesManagementPage() {
                         ? `ผู้สอน: ${course.teachers.map((t) => t.user.name).join(', ')}`
                         : 'ยังไม่กำหนดผู้สอน'}
                     </span>
-                    {canEdit && (
+                    {(course.canManageTeachers ?? course.isOwner ?? false) && (
                       <button
                         type="button"
                         onClick={() => openCoTeacherModal(course)}
@@ -1224,21 +1269,25 @@ export default function CoursesManagementPage() {
 
       {/* Co-Teachers Management Modal */}
       {isCoTeacherModalOpen && selectedCourseForCoTeachers && (
-        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-xs">
-          <div className="bg-card border border-border rounded-3xl p-6 max-w-md w-full shadow-2xl space-y-4">
-            <div className="flex items-center justify-between pb-3 border-b border-border">
-              <h3 className="font-bold text-base text-foreground flex items-center gap-2">
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-4 bg-black/60 backdrop-blur-xs">
+          <div className="bg-card border border-border rounded-2xl sm:rounded-3xl max-w-lg w-full max-h-[92dvh] flex flex-col shadow-2xl overflow-hidden">
+            <div className="flex items-center justify-between px-4 py-3.5 sm:px-6 sm:py-4 border-b border-border shrink-0">
+              <h3 className="font-bold text-base text-foreground flex items-center gap-2 min-w-0">
                 <UserPlus className="w-5 h-5 text-brand-500 shrink-0" />
-                {t.courses.coTeachers} ({selectedCourseForCoTeachers.courseCode})
+                <span className="truncate">
+                  {t.courses.coTeachers} ({selectedCourseForCoTeachers.courseCode})
+                </span>
               </h3>
               <button
                 type="button"
-                onClick={() => setIsCoTeacherModalOpen(false)}
-                className="p-1 rounded-lg hover:bg-muted text-muted-foreground"
+                onClick={closeCoTeacherModal}
+                className="p-1 rounded-lg hover:bg-muted text-muted-foreground cursor-pointer shrink-0"
               >
                 <X className="w-5 h-5 shrink-0" />
               </button>
             </div>
+
+            <div className="p-4 sm:p-6 overflow-y-auto space-y-4">
 
             {/* List current teachers */}
             <div className="space-y-2">
@@ -1407,21 +1456,16 @@ export default function CoursesManagementPage() {
             ) : (
               /* Add new teacher */
               <div className="space-y-3 pt-2 border-t border-border text-xs">
-                <div>
-                  <label className="block text-muted-foreground font-medium mb-1">เลือกครูร่วมสอนใหม่:</label>
-                  <select
-                    value={selectedTeacherId}
-                    onChange={(e) => setSelectedTeacherId(e.target.value)}
-                    className="w-full px-3 py-2 rounded-xl bg-background border border-border text-foreground focus:outline-none focus:ring-2 focus:ring-brand-500/30"
-                  >
-                    <option value="">เลือกครูจากระบบ...</option>
-                    {allTeachers.map((t) => (
-                      <option key={t.id} value={t.id}>
-                        {t.name} ({t.email})
-                      </option>
-                    ))}
-                  </select>
-                </div>
+                <TeacherSearchPicker
+                  candidates={coTeacherCandidates}
+                  selectedTeacherId={selectedTeacherId}
+                  onSelect={setSelectedTeacherId}
+                  excludeUserIds={(selectedCourseForCoTeachers.teachers || []).map((ct) => ct.userId)}
+                  courseDepartment={selectedCourseForCoTeachers.department}
+                  isLoading={isLoadingCandidates}
+                  error={candidatesError}
+                  onRetry={() => void loadCoTeacherCandidates(selectedCourseForCoTeachers.id)}
+                />
 
                 {/* Room assignment toggle */}
                 <div className="space-y-2">
@@ -1519,6 +1563,7 @@ export default function CoursesManagementPage() {
                 </button>
               </div>
             )}
+            </div>
           </div>
         </div>
       )}

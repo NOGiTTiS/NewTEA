@@ -7,6 +7,7 @@ import (
 	"mime/multipart"
 	"os"
 	"path/filepath"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -67,6 +68,62 @@ func resolveCourseListScope(user *models.User) string {
 		return "department"
 	}
 	return "none"
+}
+
+// canManageCourseTeachers returns true if the user can add/remove/configure co-teachers on the course.
+// Matches middleware.RequireCoursePrimaryOrAdmin semantics.
+func canManageCourseTeachers(user *models.User, course models.Course) bool {
+	if user == nil {
+		return false
+	}
+	if middleware.IsAcademicOrAbove(user) || course.CreatedByID == user.ID {
+		return true
+	}
+	for _, t := range course.Teachers {
+		if t.UserID == user.ID && t.IsPrimary {
+			return true
+		}
+	}
+	return false
+}
+
+// CoTeacherCandidateDTO exposes minimal staff directory fields for co-teacher assignment
+type CoTeacherCandidateDTO struct {
+	ID         string `json:"id"`
+	Name       string `json:"name"`
+	Email      string `json:"email"`
+	Department string `json:"department,omitempty"`
+}
+
+// buildCoTeacherCandidates filters out placeholder/invalid accounts and prioritizes teachers in courseDepartment.
+func buildCoTeacherCandidates(users []models.User, courseDepartment string) []CoTeacherCandidateDTO {
+	candidates := make([]CoTeacherCandidateDTO, 0, len(users))
+	trimmedDept := strings.TrimSpace(courseDepartment)
+	for _, u := range users {
+		id := strings.TrimSpace(u.ID)
+		name := strings.TrimSpace(u.Name)
+		email := strings.TrimSpace(u.Email)
+		if id == "" || name == "" || services.IsPlaceholderEmail(email) {
+			continue
+		}
+		candidates = append(candidates, CoTeacherCandidateDTO{
+			ID:         id,
+			Name:       name,
+			Email:      email,
+			Department: strings.TrimSpace(u.Department),
+		})
+	}
+	if trimmedDept != "" {
+		sort.SliceStable(candidates, func(i, j int) bool {
+			iSame := candidates[i].Department == trimmedDept
+			jSame := candidates[j].Department == trimmedDept
+			if iSame != jSame {
+				return iSame
+			}
+			return false
+		})
+	}
+	return candidates
 }
 
 // GetCourses lists courses with filter options
@@ -207,11 +264,12 @@ func GetCourses(c *fiber.Ctx) error {
 	// Prepare summary list with student counts and ownership flags
 	type CourseSummaryDTO struct {
 		models.Course
-		EnrolledCount int      `json:"enrolledCount"`
-		Rooms         []string `json:"rooms"`
-		IsOwner       bool     `json:"isOwner"`
-		IsTeacher     bool     `json:"isTeacher"`
-		CanEdit       bool     `json:"canEdit"`
+		EnrolledCount     int      `json:"enrolledCount"`
+		Rooms             []string `json:"rooms"`
+		IsOwner           bool     `json:"isOwner"`
+		IsTeacher         bool     `json:"isTeacher"`
+		CanEdit           bool     `json:"canEdit"`
+		CanManageTeachers bool     `json:"canManageTeachers"`
 	}
 
 	summaries := make([]CourseSummaryDTO, len(courses))
@@ -238,14 +296,16 @@ func GetCourses(c *fiber.Ctx) error {
 		}
 
 		canEdit := isOwner || isTeacher || middleware.IsAcademicOrAbove(currentUser)
+		canManageTeachers := canManageCourseTeachers(currentUser, course)
 
 		summaries[i] = CourseSummaryDTO{
-			Course:        course,
-			EnrolledCount: enrolledCount,
-			Rooms:         rooms,
-			IsOwner:       isOwner,
-			IsTeacher:     isTeacher,
-			CanEdit:       canEdit,
+			Course:            course,
+			EnrolledCount:     enrolledCount,
+			Rooms:             rooms,
+			IsOwner:           isOwner,
+			IsTeacher:         isTeacher,
+			CanEdit:           canEdit,
+			CanManageTeachers: canManageTeachers,
 		}
 	}
 
@@ -762,6 +822,32 @@ func DeleteCourse(c *fiber.Ctx) error {
 
 	return c.JSON(fiber.Map{
 		"message": fmt.Sprintf("ลบรายวิชา %s เรียบร้อยแล้ว", course.CourseCode),
+	})
+}
+
+// GetCoTeacherCandidates lists eligible staff accounts for adding co-teachers to a course
+func GetCoTeacherCandidates(c *fiber.Ctx) error {
+	id := c.Params("id")
+	courseID, err := uuid.Parse(id)
+	if err != nil {
+		return c.Status(400).JSON(fiber.Map{"error": "Invalid course id"})
+	}
+
+	var course models.Course
+	if err := database.DB.Select("id, department").First(&course, courseID).Error; err != nil {
+		return c.Status(404).JSON(fiber.Map{"error": "Course not found"})
+	}
+
+	var users []models.User
+	if err := database.DB.Select("id, name, email, department").Order("name asc").Find(&users).Error; err != nil {
+		return internalError(c, 500, "ไม่สามารถโหลดรายชื่อครูผู้สอนได้", err)
+	}
+
+	candidates := buildCoTeacherCandidates(users, course.Department)
+	return c.JSON(fiber.Map{
+		"teachers":         candidates,
+		"total":            len(candidates),
+		"courseDepartment": course.Department,
 	})
 }
 
